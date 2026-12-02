@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useAuth } from '@/context/AuthContext';
 
 const base = (import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '');
 const API = `${base.endsWith('/api') ? base : `${base}/api`}/nomina-gestion-salarial`;
@@ -104,12 +105,13 @@ function Individual({ historyOnly, busy, run, setMessage }) {
     setData(result);
   });
   const validate = () => run(async () => {
+    if (historyOnly) return;
     invalidate();
     const result = await request(`${path}/validar-actualizacion`, payload());
     setPreview(result);
   }, 'Validando salario individual');
   const apply = () => run(async () => {
-    if (preview?.PuedeActualizar !== true) return;
+    if (historyOnly || preview?.PuedeActualizar !== true) return;
     invalidate();
     const body = payload();
     setData(null);
@@ -133,7 +135,10 @@ function Individual({ historyOnly, busy, run, setMessage }) {
 }
 
 export default function NominaGestionSalarialView() {
-  const [tab, setTab] = useState('maestro');
+  const { user } = useAuth();
+  const puedeGestionar = ['Nómina', 'Nomina'].includes(String(user?.role || '').trim());
+  const [tabSeleccionada, setTab] = useState(() => puedeGestionar ? 'maestro' : 'historial');
+  const tab = !puedeGestionar && !['historial', 'trabajador'].includes(tabSeleccionada) ? 'historial' : tabSeleccionada;
   const [file, setFile] = useState(null);
   const [date, setDate] = useState('');
   const [preview, setPreview] = useState(null);
@@ -182,6 +187,7 @@ export default function NominaGestionSalarialView() {
   useEffect(() => { run(() => loadHistory()); }, []);
 
   function validate(correction = false) {
+    if (!puedeGestionar) return;
     return run(async () => {
       const chosen = correction ? correctionFile : file;
       if(correction) setCorrectionPreview(null); else setPreview(null);
@@ -195,6 +201,7 @@ export default function NominaGestionSalarialView() {
   }
 
   function apply(correction = false, confirmed = false) {
+    if (!puedeGestionar) return;
     const simulation = correction ? correctionPreview : preview;
     if(busy || (correction ? simulation?.PuedeAplicar !== true : simulation?.PuedeRegistrarCarga !== true)) return;
     if(!confirmed) { setConfirmation({ correction, text: 'El servidor volverá a validar el archivo. Se registrará la carga y se aplicarán los salarios que resulten válidos. Esta operación guarda cambios. ¿Desea continuar?' }); return; }
@@ -229,7 +236,8 @@ export default function NominaGestionSalarialView() {
 
   return <div className="p-4 md:p-6 space-y-5 text-gray-800">
     <header><h1 className="text-2xl font-bold">Gestión Salarial</h1><p className="text-gray-500">Nómina · Maestro salarial Sinergy, vigencias e inconsistencias</p></header>
-    <nav className="flex flex-wrap gap-2 border-b pb-3"><button disabled={busy} className={tab === 'maestro' ? button : secondary} onClick={() => setTab('maestro')}>Cargar maestro</button><button disabled={busy} className={tab === 'historial' ? button : secondary} onClick={() => setTab('historial')}>Historial e inconsistencias</button><button disabled={busy} className={tab === 'individual' ? button : secondary} onClick={() => setTab('individual')}>Actualización individual</button><button disabled={busy} className={tab === 'trabajador' ? button : secondary} onClick={() => setTab('trabajador')}>Historial por trabajador</button></nav>
+    {!puedeGestionar && <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900" role="status"><strong>Modo solo consulta.</strong> Las modificaciones salariales son exclusivas de Nómina.</div>}
+    <nav className="flex flex-wrap gap-2 border-b pb-3">{puedeGestionar && <button disabled={busy} className={tab === 'maestro' ? button : secondary} onClick={() => setTab('maestro')}>Cargar maestro</button>}<button disabled={busy} className={tab === 'historial' ? button : secondary} onClick={() => setTab('historial')}>Historial e inconsistencias</button>{puedeGestionar && <button disabled={busy} className={tab === 'individual' ? button : secondary} onClick={() => setTab('individual')}>Actualización individual</button>}<button disabled={busy} className={tab === 'trabajador' ? button : secondary} onClick={() => setTab('trabajador')}>Historial por trabajador</button></nav>
     {busy && <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/40 p-4" role="status" aria-live="polite">
       <div className="bg-white rounded-2xl shadow-xl p-8 max-w-md w-full text-center space-y-4">
         <div className="mx-auto h-14 w-14 rounded-full border-4 border-emerald-100 border-t-emerald-700 animate-spin" aria-hidden="true" />
@@ -238,7 +246,7 @@ export default function NominaGestionSalarialView() {
         <p className="text-sm text-gray-600">No cierre ni recargue la página mientras termina la operación.</p>
       </div>
     </div>}
-    {confirmation && <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Confirmar carga salarial">
+    {puedeGestionar && confirmation && <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Confirmar carga salarial">
       <div className="bg-white rounded-2xl shadow-xl p-6 max-w-md w-full space-y-4">
         <h2 className="text-xl font-bold text-emerald-800">Confirmar operación salarial</h2>
         <p>{confirmation.text}</p>
@@ -247,19 +255,19 @@ export default function NominaGestionSalarialView() {
     </div>}
     {error && <div role="alert" className="bg-red-50 text-red-800 border border-red-200 p-3 rounded-lg">{error}</div>}
     {message && <div role="status" className="bg-green-50 text-green-800 border border-green-200 p-3 rounded-lg">{message}</div>}
-    {result && <section className={panel}><div className="flex justify-between"><h2 className="font-semibold">Última carga registrada #{result.resultado.IdCargaMaestroSalarial} · {label(result.resultado.Estado)}</h2><button onClick={() => setResult(null)} className="text-sm underline">Cerrar</button></div><Stats data={result.resultado} />{result.TotalYaProcesados != null && <p>Ya procesados omitidos: {result.TotalYaProcesados}</p>}{result.carga_original && <p>Pendientes consolidados de la carga original: {result.carga_original.TotalPendientes}</p>}</section>}
-    {['individual', 'trabajador'].includes(tab) && <Individual key={tab} historyOnly={tab === 'trabajador'} busy={busy} run={run} setMessage={setMessage} />}
-    {tab === 'maestro' && <section className={panel}><h2 className="text-lg font-semibold">Carga original</h2><p className="text-sm text-gray-600">Seleccione el maestro completo de ambas empresas. Valide antes de registrar o aplicar.</p><div className="grid md:grid-cols-2 gap-4"><label>Archivo Excel<input ref={originalInput} type="file" accept=".xlsx" disabled={busy} className={`${field} file:bg-emerald-50 file:text-emerald-800 file:border-0 file:rounded-md file:px-3 file:py-2`} onChange={e => { setFile(e.target.files[0] || null); setPreview(null); }} />{file && <span className="block text-sm text-emerald-800">Archivo seleccionado: {file.name}</span>}</label><label>Fecha de vigencia<input type="date" className={field} disabled={busy} value={date} onChange={e => { setDate(e.target.value); setPreview(null); }} /></label></div><div className="flex flex-wrap gap-2"><button className={button} disabled={busy || !file || !date} onClick={() => validate()}>Validar maestro</button><button className={button} disabled={busy || preview?.PuedeRegistrarCarga !== true} onClick={() => apply()}>{preview?.PuedeAplicar ? 'Aplicar registros válidos' : 'Registrar carga'}</button></div><Preview data={preview} /></section>}
+    {puedeGestionar && result && <section className={panel}><div className="flex justify-between"><h2 className="font-semibold">Última carga registrada #{result.resultado.IdCargaMaestroSalarial} · {label(result.resultado.Estado)}</h2><button onClick={() => setResult(null)} className="text-sm underline">Cerrar</button></div><Stats data={result.resultado} />{result.TotalYaProcesados != null && <p>Ya procesados omitidos: {result.TotalYaProcesados}</p>}{result.carga_original && <p>Pendientes consolidados de la carga original: {result.carga_original.TotalPendientes}</p>}</section>}
+    {['individual', 'trabajador'].includes(tab) && <Individual key={tab} historyOnly={!puedeGestionar || tab === 'trabajador'} busy={busy} run={run} setMessage={setMessage} />}
+    {puedeGestionar && tab === 'maestro' && <section className={panel}><h2 className="text-lg font-semibold">Carga original</h2><p className="text-sm text-gray-600">Seleccione el maestro completo de ambas empresas. Valide antes de registrar o aplicar.</p><div className="grid md:grid-cols-2 gap-4"><label>Archivo Excel<input ref={originalInput} type="file" accept=".xlsx" disabled={busy} className={`${field} file:bg-emerald-50 file:text-emerald-800 file:border-0 file:rounded-md file:px-3 file:py-2`} onChange={e => { setFile(e.target.files[0] || null); setPreview(null); }} />{file && <span className="block text-sm text-emerald-800">Archivo seleccionado: {file.name}</span>}</label><label>Fecha de vigencia<input type="date" className={field} disabled={busy} value={date} onChange={e => { setDate(e.target.value); setPreview(null); }} /></label></div><div className="flex flex-wrap gap-2"><button className={button} disabled={busy || !file || !date} onClick={() => validate()}>Validar maestro</button><button className={button} disabled={busy || preview?.PuedeRegistrarCarga !== true} onClick={() => apply()}>{preview?.PuedeAplicar ? 'Aplicar registros válidos' : 'Registrar carga'}</button></div><Preview data={preview} /></section>}
     {tab === 'historial' && <><section className={panel}><div className="flex justify-between items-center"><h2 className="text-lg font-semibold">Historial de cargas</h2><button className={secondary} disabled={busy} onClick={() => run(() => loadHistory(offset))}>Actualizar</button></div><div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead className="bg-emerald-50"><tr>{['ID', 'Archivo', 'Tipo', 'Vigencia', 'Estado', 'Pendientes', 'Acción'].map(h => <th className="p-3" key={h}>{h}</th>)}</tr></thead><tbody>{history.map(c => <tr className="border-b" key={c.IdCargaMaestroSalarial}><td className="p-3">{c.IdCargaMaestroSalarial}</td><td className="p-3">{c.NombreArchivo}</td><td className="p-3">{c.IdCargaOriginal ? `Corrección de carga #${c.IdCargaOriginal}` : label(c.TipoCarga)}</td><td className="p-3">{dateLabel(c.FechaVigencia)}</td><td className="p-3">{label(c.Estado)}</td><td className="p-3">{c.TotalPendientes}</td><td className="p-3"><button className="text-emerald-700 underline" disabled={busy} onClick={() => run(() => loadDetail(c.IdCargaMaestroSalarial))}>Ver detalle</button></td></tr>)}</tbody></table></div>{!history.length && <p>No hay cargas en esta página.</p>}<div className="flex gap-2"><button className={secondary} disabled={busy || offset === 0} onClick={() => run(() => loadHistory(Math.max(0, offset - PAGE)))}>Anterior</button><button className={secondary} disabled={busy || history.length < PAGE} onClick={() => run(() => loadHistory(offset + PAGE))}>Siguiente</button></div></section>
       {selected && <section className={panel}><div className="flex justify-between"><h2 className="text-lg font-semibold">Carga #{id} · {label(selected.Estado)}</h2><button disabled={busy} onClick={() => { setDetail(null); setPending(null); setCorrectionPreview(null); }} className="underline">Cerrar</button></div><p className="text-sm">{selected.NombreArchivo} · Vigencia: {dateLabel(selected.FechaVigencia)} · Creado por: {selected.CreadoPor}</p><Stats data={selected} />
         <nav className="flex flex-wrap gap-2 border-b pb-3">
           <button className={detailTab === 'general' ? button : secondary} onClick={() => setDetailTab('general')}>Detalle general</button>
           {original && pending && <button className={detailTab === 'pending' ? button : secondary} onClick={() => setDetailTab('pending')}>Inconsistencias ({pending.total_pendientes})</button>}
-          {original && pending?.total_pendientes > 0 && <button className={detailTab === 'correction' ? button : secondary} onClick={() => setDetailTab('correction')}>Cargar corrección</button>}
+          {puedeGestionar && original && pending?.total_pendientes > 0 && <button className={detailTab === 'correction' ? button : secondary} onClick={() => setDetailTab('correction')}>Cargar corrección</button>}
         </nav>
         <div hidden={detailTab !== 'general'}><Rows key={`detail-${id}`} rows={detail.detalle || []} consolidated={original} pendingIds={pending ? new Set(pending.detalle.map(r => String(r.IdCargaMaestroSalarialDetalle))) : null} /></div>
         {original && pending && <div className="border-t pt-4 space-y-4" hidden={detailTab !== 'pending'}><h3 className="font-semibold">Inconsistencias pendientes consolidadas ({pending.total_pendientes})</h3><button className={secondary} disabled={busy || !pending.total_pendientes} onClick={download}>Descargar inconsistencias Excel</button><div className="flex flex-wrap gap-2">{Object.entries((pending.detalle || []).reduce((counts, row) => { const key = row.EstadoValidacion || 'PENDIENTE'; counts[key] = (counts[key] || 0) + 1; return counts; }, {})).map(([key, count]) => <span key={key} className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm">{label(key)}: <strong>{count}</strong></span>)}</div><Rows key={`pending-${id}`} rows={pending.detalle || []} /></div>}
-        {original && pending?.total_pendientes > 0 && <div className="border-t pt-4 space-y-3" hidden={detailTab !== 'correction'}><h3 className="font-semibold">Cargar corrección</h3><p className="text-sm text-gray-600">Conserve IdDetalleOriginal. Se utilizará la vigencia original: {dateLabel(selected.FechaVigencia)}.</p><input ref={correctionInput} type="file" accept=".xlsx" disabled={busy} className={`${field} file:bg-emerald-50 file:text-emerald-800 file:border-0 file:rounded-md file:px-3 file:py-2`} onChange={e => { setCorrectionFile(e.target.files[0] || null); setCorrectionPreview(null); }} />{correctionFile && <p className="text-sm text-emerald-800">Archivo seleccionado: {correctionFile.name}</p>}<div className="flex gap-2 flex-wrap"><button className={button} disabled={busy || !correctionFile} onClick={() => validate(true)}>Validar corrección</button><button className={button} disabled={busy || correctionPreview?.PuedeAplicar !== true} onClick={() => apply(true)}>Aplicar corrección</button></div><Preview data={correctionPreview} correction /></div>}
+        {puedeGestionar && original && pending?.total_pendientes > 0 && <div className="border-t pt-4 space-y-3" hidden={detailTab !== 'correction'}><h3 className="font-semibold">Cargar corrección</h3><p className="text-sm text-gray-600">Conserve IdDetalleOriginal. Se utilizará la vigencia original: {dateLabel(selected.FechaVigencia)}.</p><input ref={correctionInput} type="file" accept=".xlsx" disabled={busy} className={`${field} file:bg-emerald-50 file:text-emerald-800 file:border-0 file:rounded-md file:px-3 file:py-2`} onChange={e => { setCorrectionFile(e.target.files[0] || null); setCorrectionPreview(null); }} />{correctionFile && <p className="text-sm text-emerald-800">Archivo seleccionado: {correctionFile.name}</p>}<div className="flex gap-2 flex-wrap"><button className={button} disabled={busy || !correctionFile} onClick={() => validate(true)}>Validar corrección</button><button className={button} disabled={busy || correctionPreview?.PuedeAplicar !== true} onClick={() => apply(true)}>Aplicar corrección</button></div><Preview data={correctionPreview} correction /></div>}
         {!original && <button className={secondary} disabled={busy || !selected.IdCargaOriginal} onClick={() => run(() => loadDetail(selected.IdCargaOriginal))}>Consultar carga original</button>}</section>}</>}
   </div>;
 }

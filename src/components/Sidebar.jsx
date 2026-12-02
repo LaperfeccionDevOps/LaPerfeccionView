@@ -609,6 +609,10 @@ const Sidebar = ({
               label: "Incapacidades",
             },
             {
+              to: "/nomina-gestion-salarial",
+              label: "Gestión Salarial",
+            },
+            {
               to: "/indicadores-nomina",
               label: "Indicadores",
             },

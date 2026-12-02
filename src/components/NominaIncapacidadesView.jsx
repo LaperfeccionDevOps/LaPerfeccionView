@@ -17,6 +17,7 @@ import {
   XCircle,
 } from 'lucide-react';
 
+import { useAuth } from '@/context/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
@@ -530,7 +531,132 @@ const perteneceAPestana = (estadoOriginal, pestana) => {
 };
 
 
+const PanelLiquidacionIncapacidad = ({ idIncapacidad, estado, revision, bloqueado }) => {
+  const [abierto, setAbierto] = useState(false);
+  const [accion, setAccion] = useState(null);
+  const [resultado, setResultado] = useState(null);
+  const [error, setError] = useState('');
+  const [cargando, setCargando] = useState(false);
+  useEffect(() => {
+    if (!abierto || !accion || bloqueado) {
+      setCargando(false);
+      setResultado(null);
+      setError('');
+      return;
+    }
+    const controller = new AbortController();
+    setCargando(true);
+    setResultado(null);
+    setError('');
+    const rutas = { vigente: 'liquidacion', historial: 'liquidaciones/historial', simular: 'liquidacion/simular' };
+    const token = localStorage.getItem('token');
+    fetch(`${API_BASE_URL}/nomina-incapacidades/${encodeURIComponent(idIncapacidad)}/${rutas[accion.tipo]}`, {
+      headers: { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      signal: controller.signal,
+    }).then(async (response) => {
+      const data = await response.json();
+      if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'No fue posible consultar la liquidación.');
+      if (!controller.signal.aborted) setResultado(data);
+    }).catch((err) => {
+      if (!controller.signal.aborted) setError(err.message);
+    }).finally(() => {
+      if (!controller.signal.aborted) setCargando(false);
+    });
+    return () => controller.abort();
+  }, [abierto, accion, idIncapacidad, revision, bloqueado]);
+  const moneda = (v) => v == null ? 'Sin información' : formatearMonedaColombia(v);
+  const total = (r) => {
+    if (r.ValorTotal != null) return moneda(r.ValorTotal);
+    if (r.ValorEmpresa == null || r.ValorEntidad == null) return 'Sin información';
+    return moneda(Number(r.ValorEmpresa) + Number(r.ValorEntidad));
+  };
+  const resumen = (r, fuente = r) => (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+        {[
+          ['Salario básico', moneda(fuente.SalarioBasico)],
+          ['Salario mínimo', moneda(fuente.SalarioMinimo)],
+          ['Fecha de referencia salarial', formatearFecha(fuente.FechaReferenciaSalarial)],
+          ['Días totales', r.DiasTotales],
+          ['Días empresa', r.DiasEmpresa],
+          ['Días entidad', r.DiasEntidad],
+          ['Días sin recobro', r.DiasSinRecobro],
+          ['Valor empresa', moneda(r.ValorEmpresa)],
+          ['Valor entidad', moneda(r.ValorEntidad)],
+          ['Versión de regla', r.VersionRegla],
+        ].map(([label, value]) => (
+          <div key={label} className="rounded-lg bg-gray-50 p-3">
+            <p className="text-gray-500">{label}</p>
+            <p className="font-semibold break-words">{value ?? 'Sin información'}</p>
+          </div>
+        ))}
+      </div>
+      <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4">
+        <p className="text-sm text-emerald-800">Valor total de la liquidación</p>
+        <p className="text-xl font-bold text-emerald-900">{total(r)}</p>
+      </div>
+    </div>
+  );
+  const tramos = (detalle) => (
+    <div className="space-y-2">
+      <h4 className="font-semibold text-gray-800">Detalle de tramos calculados</h4>
+      {Array.isArray(detalle) && detalle.length > 0 ? (
+        <div className="overflow-x-auto rounded-lg border">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-gray-50 text-gray-600">
+              <tr>
+                {['Desde', 'Hasta', 'Días', 'Días acumulados', 'Responsable', 'Porcentaje', 'Regla piso mínimo', 'Valor diario aplicado', 'Valor tramo'].map(label => (
+                  <th key={label} scope="col" className="whitespace-nowrap p-3">{label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {detalle.map((t, i) => (
+                <tr key={t.IdIncapacidadLiquidacionDetalle ?? t.Orden ?? i} className="border-t">
+                  <td className="whitespace-nowrap p-3">{formatearFecha(t.FechaDesde)}</td>
+                  <td className="whitespace-nowrap p-3">{formatearFecha(t.FechaHasta)}</td>
+                  <td className="p-3">{t.Dias ?? '—'}</td>
+                  <td className="whitespace-nowrap p-3">{t.DiaAcumuladoDesde ?? '—'} – {t.DiaAcumuladoHasta ?? '—'}</td>
+                  <td className="p-3">{t.ResponsablePago ?? '—'}</td>
+                  <td className="p-3">{t.Porcentaje == null ? '—' : `${Number(t.Porcentaje).toLocaleString('es-CO', { maximumFractionDigits: 6 })}%`}</td>
+                  <td className="p-3">{t.AplicaPisoMinimo == null ? '—' : t.AplicaPisoMinimo ? 'Sí' : 'No'}</td>
+                  <td className="whitespace-nowrap p-3">{moneda(t.ValorDiarioAplicado)}</td>
+                  <td className="whitespace-nowrap p-3 font-semibold">{moneda(t.ValorTramo)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : <p className="text-sm text-gray-600">No hay detalle de tramos disponible.</p>}
+      <p className="text-xs text-gray-500">La regla de piso mínimo indica si corresponde evaluar ese límite, no necesariamente si aumentó el valor diario.</p>
+    </div>
+  );
+  return <section className="rounded-2xl border bg-white p-5">
+    <button type="button" className="flex w-full items-center justify-between font-bold text-emerald-700" aria-expanded={abierto} onClick={() => { setAbierto(!abierto); setAccion(null); setResultado(null); setError(''); setCargando(false); }}>
+      <span className="flex items-center gap-2"><FileSpreadsheet className="h-5 w-5" /> Liquidación de incapacidad</span><ChevronDown className={`h-5 w-5 ${abierto ? 'rotate-180' : ''}`} />
+    </button>
+    {abierto && <div className="mt-4 space-y-3">
+      <p className="text-sm text-amber-800">Consulta financiera en QA. Las simulaciones no autorizan pagos ni recobros.</p>
+      {bloqueado ? <p className="text-sm text-gray-600">Guarde los cambios antes de consultar.</p> : <>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={cargando} onClick={() => { setResultado(null); setError(''); setAccion({ tipo: 'vigente' }); }}>Liquidación vigente</Button>
+          <Button variant="outline" disabled={cargando} onClick={() => { setResultado(null); setError(''); setAccion({ tipo: 'historial' }); }}>Historial</Button>
+          {estado === 'REGISTRADA' && <Button variant="outline" disabled={cargando} onClick={() => { setResultado(null); setError(''); setAccion({ tipo: 'simular' }); }}>Simular en QA</Button>}
+        </div>
+        {cargando && <p role="status">Consultando información financiera…</p>}
+        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+        {resultado && accion?.tipo === 'vigente' && (resultado.LiquidacionVigente?.Liquidacion ? <>{resumen(resultado.LiquidacionVigente.Liquidacion)}{tramos(resultado.LiquidacionVigente.Detalle)}</> : <p>No existe liquidación vigente.</p>)}
+        {resultado && accion?.tipo === 'simular' && resultado.Resultado && <><p className="font-semibold text-amber-800">SIMULACIÓN — NO AUTORIZADA</p>{resumen(resultado.Resultado, resultado)}{tramos(resultado.Resultado.Detalle)}</>}
+        {resultado && accion?.tipo === 'historial' && (resultado.Historial?.length ? resultado.Historial.map(r => <div key={r.IdIncapacidadLiquidacion} className="space-y-2 rounded-lg border p-3"><p className="font-semibold">Versión {r.Version} — {r.Vigente ? 'Vigente' : 'Histórica'}</p>{resumen(r)}<p className="text-xs text-gray-600">{r.MotivoLiquidacion} · {r.CreadoPor} · {formatearFechaHoraColombia(r.FechaCreacion)}</p></div>) : <p>No existen liquidaciones registradas en el historial.</p>)}
+      </>}
+    </div>}
+  </section>;
+};
+
 const NominaIncapacidadesView = () => {
+  const { user } = useAuth();
+  const puedeGestionar = ['Nómina', 'Nomina', 'Administrador'].includes(String(user?.role || '').trim()) &&
+    !(Array.isArray(user?.roles_ids) && user.roles_ids.some(id => String(id) === '5'));
   const [incapacidades, setIncapacidades] = useState([]);
   const [incapacidadSeleccionada, setIncapacidadSeleccionada] = useState(null);
 
@@ -1117,6 +1243,7 @@ const NominaIncapacidadesView = () => {
 
 
   const confirmarCargueSinergy = async (corte) => {
+    if (!puedeGestionar) return;
     const idCorte = corte?.id_corte;
     if (!idCorte) return;
 
@@ -1175,6 +1302,7 @@ const NominaIncapacidadesView = () => {
 
 
   const descargarExcelAprobadas = async () => {
+    if (!puedeGestionar) return;
     if (
       fechaInicioExcel &&
       fechaFinExcel &&
@@ -1331,6 +1459,7 @@ const NominaIncapacidadesView = () => {
 
 
   const actualizarDatosIncapacidad = async () => {
+    if (!puedeGestionar) return;
     const idIncapacidad =
       incapacidadSeleccionada?.idIncapacidad;
 
@@ -1466,6 +1595,7 @@ const NominaIncapacidadesView = () => {
 
 
   const aprobarIncapacidad = async () => {
+    if (!puedeGestionar) return;
     const idIncapacidad = incapacidadSeleccionada?.idIncapacidad;
     if (!idIncapacidad) return;
 
@@ -1542,6 +1672,7 @@ const NominaIncapacidadesView = () => {
   };
 
   const rechazarIncapacidad = async () => {
+    if (!puedeGestionar) return;
     const idIncapacidad =
       incapacidadSeleccionada?.idIncapacidad;
 
@@ -1623,6 +1754,7 @@ const NominaIncapacidadesView = () => {
 
 
   const abrirFormularioRadicacion = () => {
+    if (!puedeGestionar) return;
     setErrorCarga('');
     setMostrarRadicacion(true);
   };
@@ -1635,6 +1767,7 @@ const NominaIncapacidadesView = () => {
 
 
   const marcarSinRecobro = async () => {
+    if (!puedeGestionar) return;
     const idIncapacidad =
       incapacidadSeleccionada?.idIncapacidad;
 
@@ -1699,6 +1832,7 @@ const NominaIncapacidadesView = () => {
 
 
   const radicarIncapacidad = async () => {
+    if (!puedeGestionar) return;
     const idIncapacidad =
       incapacidadSeleccionada?.idIncapacidad;
 
@@ -1775,6 +1909,7 @@ const NominaIncapacidadesView = () => {
 
 
   const negarIncapacidad = async () => {
+    if (!puedeGestionar) return;
     const idIncapacidad =
       incapacidadSeleccionada?.idIncapacidad;
 
@@ -1856,6 +1991,7 @@ const NominaIncapacidadesView = () => {
 
 
   const marcarEnProcesoPago = async () => {
+    if (!puedeGestionar) return;
     const idIncapacidad =
       incapacidadSeleccionada?.idIncapacidad;
 
@@ -1924,6 +2060,7 @@ const NominaIncapacidadesView = () => {
 
 
   const registrarPago = async () => {
+    if (!puedeGestionar) return;
     const idIncapacidad =
       incapacidadSeleccionada?.idIncapacidad;
 
@@ -2349,7 +2486,7 @@ const NominaIncapacidadesView = () => {
 
 
   const puedeGestionarIncapacidad =
-    normalizarEstado(
+    puedeGestionar && normalizarEstado(
       incapacidadSeleccionada?.estado,
     ) === 'REGISTRADA';
 
@@ -2394,6 +2531,7 @@ const NominaIncapacidadesView = () => {
 
   return (
     <div className="w-full space-y-6 p-2 sm:p-4 lg:-mx-2 lg:w-[calc(100%+1rem)]">
+      {!puedeGestionar && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900"><strong>Modo solo consulta.</strong> Las operaciones de gestión están restringidas.</div>}
       <div className="rounded-2xl border bg-white p-5 shadow-md sm:p-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
@@ -2514,7 +2652,7 @@ const NominaIncapacidadesView = () => {
                         Control de cargue a Sinergy
                       </h3>
                       <p className="mt-1 text-xs text-gray-600">
-                        Genera el Excel por fecha de aprobación y conserva la trazabilidad de cada corte.
+                        {puedeGestionar ? 'Genera el Excel por fecha de aprobación y conserva la trazabilidad de cada corte.' : 'Consulta la trazabilidad de los cortes de Sinergy.'}
                       </p>
                     </div>
                   </div>
@@ -2560,11 +2698,12 @@ const NominaIncapacidadesView = () => {
                         </p>
                         <p className="mt-1 text-xs text-amber-700">
                           Descargado el {formatearFechaHoraColombia(corteSinergyPendiente.fecha_descarga)}.
-                          Confirma únicamente cuando el archivo ya esté cargado en Sinergy.
+                          {puedeGestionar && 'Confirma únicamente cuando el archivo ya esté cargado en Sinergy.'}
                         </p>
                       </div>
                     </div>
 
+{puedeGestionar && (
                     <Button
                       type="button"
                       onClick={() => confirmarCargueSinergy(corteSinergyPendiente)}
@@ -2578,6 +2717,7 @@ const NominaIncapacidadesView = () => {
                         ? 'Confirmando...'
                         : 'Confirmar cargue a Sinergy'}
                     </Button>
+)}
                   </div>
                 </div>
               )}
@@ -2600,6 +2740,7 @@ const NominaIncapacidadesView = () => {
               )}
 
               <div className="p-5">
+{puedeGestionar && (<>
                 <div className="flex flex-col gap-3 xl:flex-row xl:items-end">
                   <div className="min-w-[180px] flex-1">
                     <label className="text-xs font-semibold text-gray-600">
@@ -2640,6 +2781,7 @@ const NominaIncapacidadesView = () => {
                   Las fechas corresponden al momento en que Nómina aprobó la incapacidad.
                   Cada descarga queda registrada como un corte para controlar su cargue a Sinergy.
                 </p>
+</>)}
 
                 {ultimoCorteSinergy && !corteSinergyPendiente && (
                   <div className="mt-5 border-t border-emerald-100 pt-4">
@@ -3234,7 +3376,7 @@ const NominaIncapacidadesView = () => {
                         Tipo de incapacidad
                       </p>
 
-                      {normalizarEstado(
+                      {puedeGestionar && normalizarEstado(
                         incapacidadSeleccionada.estado,
                       ) === 'REGISTRADA' ? (
                         <div className="mt-2 space-y-2">
@@ -3283,7 +3425,7 @@ const NominaIncapacidadesView = () => {
                       )}
                     </div>
 
-                    {normalizarEstado(
+                    {puedeGestionar && normalizarEstado(
                       incapacidadSeleccionada.estado,
                     ) === 'REGISTRADA' ? (
                       <>
@@ -3633,6 +3775,21 @@ const NominaIncapacidadesView = () => {
               )}
 
 
+              <PanelLiquidacionIncapacidad
+                key={`${incapacidadSeleccionada.idIncapacidad}-${incapacidadSeleccionada.fechaActualizacion}-${incapacidadSeleccionada.estado}`}
+                idIncapacidad={incapacidadSeleccionada.idIncapacidad}
+                estado={incapacidadSeleccionada.estado}
+                revision={incapacidadSeleccionada.fechaActualizacion}
+                bloqueado={procesandoGestion || (puedeGestionar && incapacidadSeleccionada.estado === 'REGISTRADA' && (
+                  tipoIncapacidadEditada !== incapacidadSeleccionada.tipoIncapacidad ||
+                  fechaInicioEditada !== String(incapacidadSeleccionada.fechaInicio || '').slice(0, 10) ||
+                  Number(diasIncapacidadEditados) !== incapacidadSeleccionada.diasIncapacidad ||
+                  esProrrogaEditada !== incapacidadSeleccionada.esProrroga ||
+                  conceptoSinergyEditado !== incapacidadSeleccionada.conceptoSinergy ||
+                  diagnosticoEditado !== incapacidadSeleccionada.diagnostico
+                ))}
+              />
+
               <div className="rounded-2xl border bg-white p-5">
                 <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex items-center gap-2 font-bold text-blue-700">
@@ -3783,7 +3940,9 @@ const NominaIncapacidadesView = () => {
                 </div>
               )}
 
-              {puedeGestionarIncapacidad ? (
+              {!puedeGestionar && normalizarEstado(incapacidadSeleccionada.estado) === 'REGISTRADA' ? (
+                <div className="rounded-2xl border bg-white p-5 text-sm text-gray-700">Incapacidad registrada, pendiente de gestión por Nómina.</div>
+              ) : puedeGestionarIncapacidad ? (
                 <div className="rounded-2xl border bg-white p-5">
                   <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                     <div>
@@ -3915,7 +4074,7 @@ const NominaIncapacidadesView = () => {
                         <p className="mt-1 text-sm text-gray-600">
                           {normalizarEstado(incapacidadSeleccionada.estado) === 'RECHAZADA'
                             ? 'La incapacidad requiere corrección por parte del trabajador.'
-                            : 'La gestión fue realizada correctamente. Continúe con la siguiente etapa del proceso.'}
+                            : puedeGestionar ? 'La gestión fue realizada correctamente. Continúe con la siguiente etapa del proceso.' : 'Consulta de la gestión realizada por Nómina.'}
                         </p>
 
                         <div className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
@@ -3968,7 +4127,7 @@ const NominaIncapacidadesView = () => {
                             </div>
                           )}
                         </div>
-                        {['SIN RECOBRO', 'SIN_RECOBRO'].includes(
+                        {puedeGestionar && ['SIN RECOBRO', 'SIN_RECOBRO'].includes(
                           normalizarEstado(incapacidadSeleccionada.estado),
                         ) && (
                           <div className="mt-4 flex justify-end border-t border-emerald-200 pt-4">
@@ -3991,7 +4150,7 @@ const NominaIncapacidadesView = () => {
                     </div>
                   </div>
 
-                  {['APROBADA', 'PENDIENTE RADICACION'].includes(
+                  {puedeGestionar && ['APROBADA', 'PENDIENTE RADICACION'].includes(
                     normalizarEstado(incapacidadSeleccionada.estado),
                   ) && (
                     <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
@@ -4037,7 +4196,7 @@ const NominaIncapacidadesView = () => {
                     </div>
                   )}
 
-                  {(mostrarRadicacion && ['APROBADA', 'PENDIENTE RADICACION', 'SIN RECOBRO', 'SIN_RECOBRO'].includes(normalizarEstado(incapacidadSeleccionada.estado))) && (
+                  {(puedeGestionar && mostrarRadicacion && ['APROBADA', 'PENDIENTE RADICACION', 'SIN RECOBRO', 'SIN_RECOBRO'].includes(normalizarEstado(incapacidadSeleccionada.estado))) && (
                     <div
                       ref={radicacionRef}
                       className="rounded-2xl border border-blue-200 bg-blue-50 p-5"
@@ -4113,7 +4272,7 @@ const NominaIncapacidadesView = () => {
                       </h3>
 
                       <p className="mt-1 text-sm text-gray-600">
-                        La incapacidad ya fue radicada. Registra el resultado informado por la entidad.
+                        {puedeGestionar ? 'La incapacidad ya fue radicada. Registra el resultado informado por la entidad.' : 'La incapacidad ya fue radicada.'}
                       </p>
 
                       <div className="mt-4 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
@@ -4139,6 +4298,7 @@ const NominaIncapacidadesView = () => {
                         </div>
                       </div>
 
+{puedeGestionar && (
                       <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
                         <Button
                           type="button"
@@ -4169,6 +4329,7 @@ const NominaIncapacidadesView = () => {
                           Pagada
                         </Button>
                       </div>
+)}
 
 
                     </div>
@@ -4196,7 +4357,7 @@ const NominaIncapacidadesView = () => {
                     </div>
                   )}
 
-                  {normalizarEstado(incapacidadSeleccionada.estado) === 'EN PROCESO DE PAGO' && (
+                  {puedeGestionar && normalizarEstado(incapacidadSeleccionada.estado) === 'EN PROCESO DE PAGO' && (
                     <Button onClick={() => { setMostrarPago(true); setErrorCarga(''); }} disabled={procesandoGestion}>Pagada</Button>
                   )}
 
@@ -4259,7 +4420,7 @@ const NominaIncapacidadesView = () => {
       )}
 
 
-      {incapacidadSeleccionada && mostrarNegacion && (
+      {puedeGestionar && incapacidadSeleccionada && mostrarNegacion && (
                         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4"><div role="dialog" aria-modal="true" aria-label="Negación de incapacidad" className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl">
                           <h3 className="mb-3 font-bold">Negación de incapacidad</h3>
                           <label className="text-sm font-bold text-red-800">
@@ -4315,7 +4476,7 @@ const NominaIncapacidadesView = () => {
                           </div>
                         </div></div>
                       )}
-      {incapacidadSeleccionada && mostrarPago && (
+      {puedeGestionar && incapacidadSeleccionada && mostrarPago && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4">
           <div role="dialog" aria-modal="true" aria-label="Pago de incapacidad" className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-xl">
             <h3 className="mb-4 font-bold">Pago de incapacidad</h3>

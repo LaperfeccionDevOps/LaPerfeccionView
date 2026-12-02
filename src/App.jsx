@@ -302,7 +302,7 @@ const SoloSuperAdminRoute = ({ children }) => {
   return children;
 };
 
-// Gestión Salarial: acceso visual exclusivo de Nómina.
+// Gestión Salarial: acceso visual de Nómina y Super Administrador.
 // FastAPI valida adicionalmente el rol y su identificador.
 const NominaGestionSalarialRoute = ({ children }) => {
   const { user } = useAuth();
@@ -310,7 +310,7 @@ const NominaGestionSalarialRoute = ({ children }) => {
   if (!user) return <Navigate to="/login" replace />;
 
   const role = String(user?.role || "").trim();
-  if (!["Nómina", "Nomina"].includes(role)) {
+  if (!["Nómina", "Nomina", "Super Administrador"].includes(role)) {
     return <Navigate to="/" replace />;
   }
 
