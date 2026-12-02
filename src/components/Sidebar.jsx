@@ -347,6 +347,11 @@ const Sidebar = ({
           ],
         },
         {
+          to: "/nomina-gestion-salarial",
+          label: "Gestión Salarial",
+          roles: ["Nómina", "Nomina"],
+        },
+        {
           to: "/indicadores-nomina",
           label: "Indicadores",
           roles: [

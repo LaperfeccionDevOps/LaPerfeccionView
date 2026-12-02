@@ -50,6 +50,7 @@ import IndicadoresRRLLView from "./components/IndicadoresRRLLView";
 import NominaRetirosView from "@/components/NominaRetirosView";
 import NominaActualizacionDatosView from "@/components/NominaActualizacionDatosView";
 import NominaIncapacidadesView from "@/components/NominaIncapacidadesView";
+import NominaGestionSalarialView from "@/components/NominaGestionSalarialView";
 import IndicadoresNominaView from "@/components/IndicadoresNominaView";
 import PanelGerencialRRLLView from "@/components/PanelGerencialRRLLView";
 import SalidasNoConformesView from "@/components/SalidasNoConformesView";
@@ -300,6 +301,22 @@ const SoloSuperAdminRoute = ({ children }) => {
   if (user?.role !== "Super Administrador") return <Navigate to="/" replace />;
   return children;
 };
+
+// Gestión Salarial: acceso visual exclusivo de Nómina.
+// FastAPI valida adicionalmente el rol y su identificador.
+const NominaGestionSalarialRoute = ({ children }) => {
+  const { user } = useAuth();
+
+  if (!user) return <Navigate to="/login" replace />;
+
+  const role = String(user?.role || "").trim();
+  if (!["Nómina", "Nomina"].includes(role)) {
+    return <Navigate to="/" replace />;
+  }
+
+  return children;
+};
+
 
 const ProcesosDisciplinariosRRLLRoute = () => {
   const navigate = useNavigate();
@@ -581,6 +598,15 @@ function App() {
           <Route
             path="nomina-incapacidades"
             element={<NominaIncapacidadesView />}
+          />
+
+          <Route
+            path="nomina-gestion-salarial"
+            element={
+              <NominaGestionSalarialRoute>
+                <NominaGestionSalarialView />
+              </NominaGestionSalarialRoute>
+            }
           />
 
           <Route
