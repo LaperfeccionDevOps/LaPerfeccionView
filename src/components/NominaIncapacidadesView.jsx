@@ -531,14 +531,14 @@ const perteneceAPestana = (estadoOriginal, pestana) => {
 };
 
 
-const PanelLiquidacionIncapacidad = ({ idIncapacidad, estado, revision, bloqueado }) => {
+const PanelLiquidacionIncapacidad = ({ idIncapacidad, estado, revision, bloqueado, esProrroga, idEvento }) => {
   const [abierto, setAbierto] = useState(false);
   const [accion, setAccion] = useState(null);
   const [resultado, setResultado] = useState(null);
   const [error, setError] = useState('');
   const [cargando, setCargando] = useState(false);
   useEffect(() => {
-    if (!abierto || !accion || bloqueado) {
+    if (!abierto || !accion || bloqueado || (accion.tipo === 'simular' && esProrroga && !idEvento)) {
       setCargando(false);
       setResultado(null);
       setError('');
@@ -550,7 +550,8 @@ const PanelLiquidacionIncapacidad = ({ idIncapacidad, estado, revision, bloquead
     setError('');
     const rutas = { vigente: 'liquidacion', historial: 'liquidaciones/historial', simular: 'liquidacion/simular' };
     const token = localStorage.getItem('token');
-    fetch(`${API_BASE_URL}/nomina-incapacidades/${encodeURIComponent(idIncapacidad)}/${rutas[accion.tipo]}`, {
+    const query = accion.tipo === 'simular' && esProrroga && idEvento ? `?id_evento=${encodeURIComponent(idEvento)}` : '';
+    fetch(`${API_BASE_URL}/nomina-incapacidades/${encodeURIComponent(idIncapacidad)}/${rutas[accion.tipo]}${query}`, {
       headers: { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       signal: controller.signal,
     }).then(async (response) => {
@@ -563,7 +564,7 @@ const PanelLiquidacionIncapacidad = ({ idIncapacidad, estado, revision, bloquead
       if (!controller.signal.aborted) setCargando(false);
     });
     return () => controller.abort();
-  }, [abierto, accion, idIncapacidad, revision, bloqueado]);
+  }, [abierto, accion, idIncapacidad, revision, bloqueado, esProrroga, idEvento]);
   const moneda = (v) => v == null ? 'Sin información' : formatearMonedaColombia(v);
   const total = (r) => {
     if (r.ValorTotal != null) return moneda(r.ValorTotal);
@@ -583,7 +584,6 @@ const PanelLiquidacionIncapacidad = ({ idIncapacidad, estado, revision, bloquead
           ['Días sin recobro', r.DiasSinRecobro],
           ['Valor empresa', moneda(r.ValorEmpresa)],
           ['Valor entidad', moneda(r.ValorEntidad)],
-          ['Versión de regla', r.VersionRegla],
         ].map(([label, value]) => (
           <div key={label} className="rounded-lg bg-gray-50 p-3">
             <p className="text-gray-500">{label}</p>
@@ -636,17 +636,17 @@ const PanelLiquidacionIncapacidad = ({ idIncapacidad, estado, revision, bloquead
       <span className="flex items-center gap-2"><FileSpreadsheet className="h-5 w-5" /> Liquidación de incapacidad</span><ChevronDown className={`h-5 w-5 ${abierto ? 'rotate-180' : ''}`} />
     </button>
     {abierto && <div className="mt-4 space-y-3">
-      <p className="text-sm text-amber-800">Consulta financiera en QA. Las simulaciones no autorizan pagos ni recobros.</p>
       {bloqueado ? <p className="text-sm text-gray-600">Guarde los cambios antes de consultar.</p> : <>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={cargando} onClick={() => { setResultado(null); setError(''); setAccion({ tipo: 'vigente' }); }}>Liquidación vigente</Button>
           <Button variant="outline" disabled={cargando} onClick={() => { setResultado(null); setError(''); setAccion({ tipo: 'historial' }); }}>Historial</Button>
-          {estado === 'REGISTRADA' && <Button variant="outline" disabled={cargando} onClick={() => { setResultado(null); setError(''); setAccion({ tipo: 'simular' }); }}>Simular en QA</Button>}
+          {estado === 'REGISTRADA' && <Button variant="outline" disabled={cargando || (esProrroga && !idEvento)} onClick={() => { setResultado(null); setError(''); setAccion({ tipo: 'simular' }); }}>Calcular liquidación</Button>}
         </div>
+        {estado === 'REGISTRADA' && esProrroga && !idEvento && <p className="text-sm text-amber-800">Confirma la incapacidad anterior para calcular la liquidación.</p>}
         {cargando && <p role="status">Consultando información financiera…</p>}
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-        {resultado && accion?.tipo === 'vigente' && (resultado.LiquidacionVigente?.Liquidacion ? <>{resumen(resultado.LiquidacionVigente.Liquidacion)}{tramos(resultado.LiquidacionVigente.Detalle)}</> : <p>No existe liquidación vigente.</p>)}
-        {resultado && accion?.tipo === 'simular' && resultado.Resultado && <><p className="font-semibold text-amber-800">SIMULACIÓN — NO AUTORIZADA</p>{resumen(resultado.Resultado, resultado)}{tramos(resultado.Resultado.Detalle)}</>}
+        {resultado && accion?.tipo === 'vigente' && (resultado.LiquidacionVigente?.Liquidacion ? <><p className="text-sm font-semibold text-emerald-700">Liquidación aprobada por Nómina.</p>{resumen(resultado.LiquidacionVigente.Liquidacion)}{tramos(resultado.LiquidacionVigente.Detalle)}</> : <p>No existe liquidación vigente.</p>)}
+        {resultado && accion?.tipo === 'simular' && resultado.Resultado && <><p className="text-sm text-amber-800">La liquidación preliminar es informativa. No autoriza pagos ni recobros.</p><p className="font-semibold text-amber-800">Liquidación preliminar — pendiente de aprobación</p>{resumen(resultado.Resultado, resultado)}{tramos(resultado.Resultado.Detalle)}</>}
         {resultado && accion?.tipo === 'historial' && (resultado.Historial?.length ? resultado.Historial.map(r => <div key={r.IdIncapacidadLiquidacion} className="space-y-2 rounded-lg border p-3"><p className="font-semibold">Versión {r.Version} — {r.Vigente ? 'Vigente' : 'Histórica'}</p>{resumen(r)}<p className="text-xs text-gray-600">{r.MotivoLiquidacion} · {r.CreadoPor} · {formatearFechaHoraColombia(r.FechaCreacion)}</p></div>) : <p>No existen liquidaciones registradas en el historial.</p>)}
       </>}
     </div>}
@@ -707,6 +707,14 @@ const NominaIncapacidadesView = () => {
   const [esProrrogaEditada, setEsProrrogaEditada] = useState(false);
   const [conceptoSinergyEditado, setConceptoSinergyEditado] = useState('');
   const [diagnosticoEditado, setDiagnosticoEditado] = useState('');
+
+  const [eventosProrroga, setEventosProrroga] = useState([]);
+  const [eventoElegido, setEventoElegido] = useState('');
+  const [continuidadConfirmada, setContinuidadConfirmada] = useState(false);
+  const [cargandoEventos, setCargandoEventos] = useState(false);
+  const [errorEventos, setErrorEventos] = useState('');
+  const [revisionEventos, setRevisionEventos] = useState(0);
+  const [claveEventosCargados, setClaveEventosCargados] = useState('');
 
   const [errorCarga, setErrorCarga] = useState('');
   const [paginaActual, setPaginaActual] = useState(1);
@@ -901,6 +909,10 @@ const NominaIncapacidadesView = () => {
         ? data.data.documentos.map(mapDocumentoApi)
         : [];
 
+      setEventoElegido('');
+      setContinuidadConfirmada(false);
+      setClaveEventosCargados('');
+      setRevisionEventos(v => v + 1);
       setIncapacidadSeleccionada(detalle);
       setTipoIncapacidadEditada(detalle.tipoIncapacidad || '');
       setFechaInicioEditada(
@@ -929,6 +941,9 @@ const NominaIncapacidadesView = () => {
 
 
   const cerrarDetalle = () => {
+    setEventoElegido('');
+    setContinuidadConfirmada(false);
+    setClaveEventosCargados('');
     setIncapacidadSeleccionada(null);
     setErrorCarga('');
     setMensajeGestion('');
@@ -1573,6 +1588,9 @@ const NominaIncapacidadesView = () => {
         );
       }
 
+      setContinuidadConfirmada(false);
+      setClaveEventosCargados('');
+      setRevisionEventos(v => v + 1);
       await refrescarDetalleGestionado(
         idIncapacidad,
         data?.message ||
@@ -1620,9 +1638,17 @@ const NominaIncapacidadesView = () => {
       return;
     }
 
-    const confirmar = window.confirm(
-      '¿Confirmas que deseas aprobar esta incapacidad?',
-    );
+    if (hayCambiosDatosIncapacidad || procesandoGestion || cargandoDetalle) {
+      setErrorCarga('Guarda los cambios y espera a que termine la consulta antes de aprobar.');
+      return;
+    }
+    if (incapacidadSeleccionada.esProrroga && (!eventoValido || !continuidadConfirmada)) {
+      setErrorCarga('Confirma la incapacidad anterior antes de aprobar la prórroga.');
+      return;
+    }
+    const confirmar = window.confirm(incapacidadSeleccionada.esProrroga
+      ? `¿Confirmas la aprobación de esta prórroga asociada al período ${formatearFecha(eventoValido.FechaInicioEvento)} al ${formatearFecha(eventoValido.FechaFinalAnterior)}?`
+      : '¿Confirmas que deseas aprobar esta incapacidad?');
     if (!confirmar) return;
 
     setProcesandoGestion(true);
@@ -1632,7 +1658,7 @@ const NominaIncapacidadesView = () => {
     try {
       const token = localStorage.getItem('token');
       const response = await fetch(
-        `${API_BASE_URL}/nomina-incapacidades/${idIncapacidad}/aprobar`,
+        `${API_BASE_URL}/nomina-incapacidades/${idIncapacidad}/aprobar${incapacidadSeleccionada.esProrroga ? `?id_evento=${encodeURIComponent(eventoValido.IdIncapacidadEvento)}` : ''}`,
         {
           method: 'PUT',
           headers: {
@@ -2511,6 +2537,41 @@ const NominaIncapacidadesView = () => {
         String(incapacidadSeleccionada?.diagnostico || '').trim()
     );
 
+
+  const claveEventos = puedeGestionarIncapacidad && incapacidadSeleccionada?.esProrroga && !hayCambiosDatosIncapacidad
+    ? JSON.stringify([incapacidadSeleccionada.idIncapacidad, incapacidadSeleccionada.fechaActualizacion, revisionEventos]) : '';
+  const eventoValido = claveEventos && claveEventos === claveEventosCargados && !cargandoEventos && !errorEventos
+    ? eventosProrroga.find(e => String(e.IdIncapacidadEvento) === eventoElegido) : null;
+
+  useEffect(() => {
+    setEventosProrroga([]);
+    setEventoElegido('');
+    setContinuidadConfirmada(false);
+    setClaveEventosCargados('');
+    setErrorEventos('');
+    setCargandoEventos(Boolean(claveEventos));
+    if (!claveEventos) return;
+    const controller = new AbortController();
+    const [id] = JSON.parse(claveEventos);
+    const token = localStorage.getItem('token');
+    fetch(`${API_BASE_URL}/nomina-incapacidades/${encodeURIComponent(id)}/eventos-elegibles`, {
+      headers: { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      signal: controller.signal,
+    }).then(async response => {
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !Array.isArray(data.Eventos)) throw new Error(typeof data.detail === 'string' ? data.detail : 'No fue posible consultar las incapacidades anteriores.');
+      if (!controller.signal.aborted) {
+        setEventosProrroga(data.Eventos);
+        setEventoElegido(data.Eventos.length === 1 ? String(data.Eventos[0].IdIncapacidadEvento) : '');
+        setClaveEventosCargados(claveEventos);
+      }
+    }).catch(error => {
+      if (!controller.signal.aborted) setErrorEventos(error.message);
+    }).finally(() => {
+      if (!controller.signal.aborted) setCargandoEventos(false);
+    });
+    return () => controller.abort();
+  }, [claveEventos]);
 
   const reglaDiasEdicion = obtenerReglaDias(
     tipoIncapacidadEditada,
@@ -3775,11 +3836,46 @@ const NominaIncapacidadesView = () => {
               )}
 
 
+              {puedeGestionarIncapacidad && esProrrogaEditada && (
+                <section className="rounded-2xl border bg-white p-5 space-y-3">
+                  <h3 className="font-bold text-emerald-700">Información de la prórroga</h3>
+                  <p className="text-sm text-gray-600">Revisa los soportes y confirma la continuidad con la incapacidad anterior registrada en el aplicativo.</p>
+                  {hayCambiosDatosIncapacidad ? <p className="text-sm text-amber-800">Guarda los cambios antes de consultar las incapacidades anteriores.</p> : <>
+                    <Button type="button" variant="outline" disabled={procesandoGestion || cargandoEventos} onClick={() => { setContinuidadConfirmada(false); setEventoElegido(''); setClaveEventosCargados(''); setRevisionEventos(v => v + 1); }}>Actualizar consulta</Button>
+                    {cargandoEventos && <p role="status">Buscando incapacidades anteriores…</p>}
+                    {errorEventos && <p role="alert" className="rounded-lg bg-red-50 p-3 text-red-700">{errorEventos}</p>}
+                    {!cargandoEventos && !errorEventos && claveEventos === claveEventosCargados && eventosProrroga.length === 0 && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-amber-800">No se encontró una incapacidad anterior compatible. Revisa las fechas, los soportes y el historial del trabajador. Las incapacidades gestionadas fuera del aplicativo deben continuar por su proceso anterior.</p>}
+                    {claveEventos === claveEventosCargados && eventosProrroga.length > 1 && <>
+                      <label className="block text-sm font-medium" htmlFor="evento-prorroga">Selecciona el período anterior correspondiente</label>
+                      <select id="evento-prorroga" className="w-full rounded-lg border p-2" value={eventoElegido} disabled={procesandoGestion || cargandoEventos} onChange={e => { setContinuidadConfirmada(false); setEventoElegido(e.target.value); }}>
+                        <option value="">Seleccione una incapacidad anterior</option>
+                        {eventosProrroga.map(e => <option key={e.IdIncapacidadEvento} value={String(e.IdIncapacidadEvento)}>{formatearFecha(e.FechaInicioEvento)} al {formatearFecha(e.FechaFinalAnterior)} — {e.DiasPrevios ?? 'Sin información'} días acumulados</option>)}
+                      </select>
+                    </>}
+                    {eventoValido && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 space-y-3 text-sm">
+                      <h4 className="flex items-center gap-2 font-semibold text-emerald-800"><CheckCircle2 className="h-5 w-5" /> Incapacidad anterior encontrada</h4>
+                      <div className="grid grid-cols-2 gap-3">
+                        <p>Inicio del período anterior: <strong>{formatearFecha(eventoValido.FechaInicioEvento)}</strong></p>
+                        <p>Última fecha anterior: <strong>{formatearFecha(eventoValido.FechaFinalAnterior)}</strong></p>
+                        <p>Días anteriores acumulados: <strong>{eventoValido.DiasPrevios ?? 'Sin información'}</strong></p>
+                        <p>Días de la prórroga: <strong>{incapacidadSeleccionada.diasIncapacidad}</strong></p>
+                        <p className="col-span-2 font-semibold">Total de días acumulados: {eventoValido.DiasPrevios == null ? 'Sin información' : Number(eventoValido.DiasPrevios) + Number(incapacidadSeleccionada.diasIncapacidad)}</p>
+                      </div>
+                      <label className="flex items-start gap-2 border-t border-emerald-200 pt-3">
+                        <input type="checkbox" className="mt-1 h-4 w-4 accent-emerald-600" checked={continuidadConfirmada} disabled={procesandoGestion} onChange={e => setContinuidadConfirmada(e.target.checked)} />
+                        <span>Confirmo, después de revisar los soportes, que esta prórroga corresponde a la incapacidad anterior.</span>
+                      </label>
+                    </div>}
+                  </>}
+                </section>
+              )}
               <PanelLiquidacionIncapacidad
-                key={`${incapacidadSeleccionada.idIncapacidad}-${incapacidadSeleccionada.fechaActualizacion}-${incapacidadSeleccionada.estado}`}
+                key={`${incapacidadSeleccionada.idIncapacidad}-${incapacidadSeleccionada.fechaActualizacion}-${incapacidadSeleccionada.estado}-${eventoValido?.IdIncapacidadEvento ?? 'sin-evento'}`}
                 idIncapacidad={incapacidadSeleccionada.idIncapacidad}
                 estado={incapacidadSeleccionada.estado}
                 revision={incapacidadSeleccionada.fechaActualizacion}
+                esProrroga={incapacidadSeleccionada.esProrroga}
+                idEvento={continuidadConfirmada ? eventoValido?.IdIncapacidadEvento ?? null : null}
                 bloqueado={procesandoGestion || (puedeGestionar && incapacidadSeleccionada.estado === 'REGISTRADA' && (
                   tipoIncapacidadEditada !== incapacidadSeleccionada.tipoIncapacidad ||
                   fechaInicioEditada !== String(incapacidadSeleccionada.fechaInicio || '').slice(0, 10) ||
@@ -3953,13 +4049,14 @@ const NominaIncapacidadesView = () => {
                       <p className="mt-1 text-sm text-gray-500">
                         Revisa la información y los soportes antes de aprobar o rechazar la incapacidad.
                       </p>
+                      {hayCambiosDatosIncapacidad ? <p role="status" className="mt-2 text-sm text-amber-800">Guarda los cambios para habilitar la aprobación.</p> : incapacidadSeleccionada.esProrroga && (!eventoValido || !continuidadConfirmada) ? <p role="status" className="mt-2 text-sm text-amber-800">Confirma la incapacidad anterior en Información de la prórroga para habilitar la aprobación.</p> : null}
                     </div>
 
                     <div className="flex flex-col gap-2 sm:flex-row">
                       <Button
                         type="button"
                         onClick={aprobarIncapacidad}
-                        disabled={procesandoGestion}
+                        disabled={procesandoGestion || cargandoDetalle || hayCambiosDatosIncapacidad || (incapacidadSeleccionada.esProrroga && (!eventoValido || !continuidadConfirmada))}
                         className="bg-emerald-600 text-white hover:bg-emerald-700"
                       >
                         {procesandoGestion ? (
