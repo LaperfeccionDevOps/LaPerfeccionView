@@ -30,30 +30,6 @@ import { toast } from '@/components/ui/use-toast';
 
 const DOCUMENTO_ENTREVISTA_SELECCION_ID = 67;
 
-const getLogoBase64 = async (logo) => {
-  let res = null;
-
-  switch (logo) {
-    case 'LOGO1':
-      res = await fetch('/LOGO/LOGOPRINCIPAL.png');
-      break;
-    case 'LOGO2':
-      res = await fetch('/LOGO/LOGO_MANTENER_INGENIERIA.png');
-      break;
-    default:
-      res = await fetch('/LOGO/LOGOPRINCIPAL.png');
-      break;
-  }
-
-  const blob = await res.blob();
-
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onloadend = () => resolve(reader.result);
-    reader.readAsDataURL(blob);
-  });
-};
-
  const API_BASE =
   (typeof import.meta !== "undefined" && import.meta.env &&
     (import.meta.env.VITE_API_URL || import.meta.env.VITE_API_BASE_URL)) ||
@@ -488,14 +464,10 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
     const empresaEntrevista = Number(
       idEmpresaContratante ?? aspirante?.IdEmpresaContratante ?? aspirante?.idEmpresaContratante
     );
-    if (![1, 2].includes(empresaEntrevista)) {
-      throw new Error('No se identificó la empresa contratante (ALP o Mantener Ingeniería) para generar la entrevista.');
-    }
-    const logoEntrevista = await getLogoBase64(empresaEntrevista === 2 ? 'LOGO2' : 'LOGO1');
+    // El backend determina el logo según el ciclo o la RQ; sin empresa, no hay logo.
+    const empresaConfirmada = [1, 2].includes(empresaEntrevista) ? empresaEntrevista : null;
 
     const campos = {
-      LOGO: logoEntrevista,
-      LOGO2: logoEntrevista,
       NOMBRES: (formData?.nombre || '').toUpperCase(),
       DOCUMENTO: formData?.identificacion || '',
       BARRIO: (formData?.barrio || '').toUpperCase(),
@@ -586,7 +558,10 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
     }
     const responsePdf = await DescargarDocumentoPdf(
       campos, 'entrevista', idVinculacionLaboral,
-      { IdRegistroPersonal: Number(idRegistro), IdEmpresaContratante: empresaEntrevista }
+      {
+        IdRegistroPersonal: Number(idRegistro),
+        ...(empresaConfirmada !== null ? { IdEmpresaContratante: empresaConfirmada } : {})
+      }
     );
     if (responsePdf && typeof responsePdf.ok === 'boolean' && !responsePdf.ok) {
       const errorRespuesta = await responsePdf.json().catch(() => ({}));

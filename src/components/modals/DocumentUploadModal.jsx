@@ -414,7 +414,7 @@ const tituloModal = esCarpetaActivos
         // 73 antes podía generarse sin persistir, sincronizamos ÚNICAMENTE ese
         // tipo al abrir la carpeta actual, sin tocar entrevistas, referencias,
         // contratos ni expedientes históricos.
-        if (isOpen && esCarpetaIngreso && !esHistorico) {
+        if (isOpen && esCarpetaIngreso && !esHistorico && !soloLectura) {
           void sincronizarTratamiento73EnCarpeta(id, docs);
         }
       })
@@ -431,6 +431,7 @@ const tituloModal = esCarpetaActivos
   API_BASE,
   idVinculacionLaboral,
   esHistorico,
+  soloLectura,
   numeroCiclo,
   isOpen,
 ]);
@@ -823,51 +824,13 @@ const descargarDocumentoRetiro = async (doc) => {
     });
   }
 };
-  const getDocumentoBase64Tipo42 = () => {
-    if (!Array.isArray(documentos)) return '';
-    const firmas = documentos.filter(d =>
-      d && String(d.IdTipoDocumentacion) === '42' && (d.DocumentoBase64 || d.DocumentoCargado)
-    );
-    // Si hay ciclo seleccionado, no tomar la firma de una vinculación diferente.
-    const doc = idVinculacionLaboral
-      ? firmas.find(d => String(d.IdVinculacionLaboral ?? d.IdVinculacionLaboralConsulta ?? '') === String(idVinculacionLaboral))
-      : (firmas.find(d => d?.OrigenCarpetaDigital === 'SEGURIDAD') || firmas[0]);
-    if (!doc) return '';
-    const base64 = String(doc.DocumentoBase64 || doc.DocumentoCargado || '');
-    return base64.startsWith('data:') ? base64 : 'data:image/png;base64,' + base64;
-  };
-
-  const getLogoBase64 = async (logo) => {
-    let res = null;
-
-    switch (logo) {
-      case 'LOGO1':
-        res = await fetch('/LOGO/LOGOPRINCIPAL.png');
-        break;
-      case 'LOGO2':
-        res = await fetch('/LOGO/LOGO_MANTENER_INGENIERIA.png');
-        break;
-      default:
-        res = await fetch('/LOGO/LOGOPRINCIPAL.png');
-        break;
-    }
-
-    const blob = await res.blob();
-
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(reader.result);
-      reader.readAsDataURL(blob);
-    });
-  };
-
   // QA / documento 73: recuperar el PDF en Carpeta Digital cuando la firma
   // (42) ya existe, pero la autorización no fue almacenada en Documentos.
   // Solo para el ciclo actual; NO se reutiliza una firma de un reintegro anterior.
   const sincronizarTratamiento73EnCarpeta = async (idRegistro, docsCargados) => {
-    if (!isOpen || !esCarpetaIngreso || esHistorico || !idRegistro) return;
+    if (!isOpen || !esCarpetaIngreso || esHistorico || soloLectura || !idRegistro) return;
 
-    const clave = String(idRegistro);
+    const clave = `${idRegistro}:${idVinculacionLaboral || "inicial"}`;
     if (sincronizacionesTratamiento73.current.has(clave)) return;
     sincronizacionesTratamiento73.current.add(clave);
     let sincronizado = false;
@@ -896,6 +859,7 @@ const descargarDocumentoRetiro = async (doc) => {
     const ciclo = Number(vinculacion?.NumeroCiclo || 0) || null;
     const estado = String(vinculacion?.EstadoVinculacion || '').trim().toUpperCase();
 
+    if (idVinculacionLaboral && String(idVinculacionLaboral) !== String(idVinculacion)) return;
     // No crear documentos para un retiro, un histórico ni un reintegro.
     // Para reintegros, la fecha y firma deben auditarse en su propio ciclo.
     if (vinculacion && (!['ACTIVO', 'EN_PROCESO'].includes(estado) || ciclo !== 1)) {
@@ -941,6 +905,8 @@ const descargarDocumentoRetiro = async (doc) => {
       }
     }
     if (!firma) return;
+    const aceptacion = ciclos?.persona?.AceptoTratamientoDatos ?? aspirante?.AceptoTratamientoDatos ?? aspirante?.aceptoTratamientoDatos;
+    if (aceptacion !== true) return;
 
     // El registro inicial exige aceptación y firma antes de guardar.
     // Se usa su fecha auditada de creación, NUNCA la expedición de cédula
@@ -1060,124 +1026,15 @@ const descargarDocumentoRetiro = async (doc) => {
   };
 
   const handleDescargarTratamientoDatos = async () => {
-    if (soloLectura || generandoTratamientoDatos) return;
+    if (soloLectura || esHistorico || generandoTratamientoDatos) return;
+    const existente = documentos.find((doc) =>
+      String(doc?.IdTipoDocumentacion) === '73' && obtenerBase64Documento(doc) &&
+      (idVinculacionLaboral ? String(doc?.IdVinculacionLaboral) === String(idVinculacionLaboral) : doc?.IdVinculacionLaboral == null)
+    );
+    if (existente) return descargarDocumento(existente);
     setGenerandoTratamientoDatos(true);
     try {
-      const firmaBase64 = getDocumentoBase64Tipo42();
-
-      if (!firmaBase64) {
-        toast({
-          title: 'No se encontró la firma digital',
-          description: 'No es posible generar el tratamiento de datos sin la firma del aspirante.',
-          variant: 'destructive',
-        });
-        return;
-      }
-
-      const nombreCompleto = `${aspirante?.nombres || ''} ${aspirante?.apellidos || ''}`.trim();
-
-      const campos = {
-        LOGO: await getLogoBase64('LOGO1'),
-        LOGO2: await getLogoBase64('LOGO2'),
-        NOMBRES: nombreCompleto,
-        TIPO_IDENTIFICACION: aspirante?.DescripcionTipoIdentificacion || aspirante?.tipoIdentificacion || '',
-        NUMERO_IDENTIFICACION: aspirante?.cedula || aspirante?.NumeroIdentificacion || '',
-        CIUDAD_EXPEDICION: aspirante?.lugarExpedicion || '',
-        FECHA_FIRMA: aspirante?.fechaExpedicion || '',
-        FIRMA: firmaBase64,
-        EMAIL: aspirante?.email || '',
-      };
-
-      const idVinculacionParaPdf = Number.isInteger(Number(idVinculacionLaboral)) &&
-        Number(idVinculacionLaboral) > 0 ? Number(idVinculacionLaboral) : null;
-      let pdf_base64 = '';
-      const response = await DescargarDocumentoPdf(
-        campos,
-        'tratamiento_datos',
-        idVinculacionParaPdf,
-        {
-          IdRegistroPersonal: Number(aspirante?.IdRegistroPersonal ?? aspirante?.idRegistroPersonal ?? aspirante?.id),
-          IdEmpresaContratante: aspirante?.IdEmpresaContratante ?? aspirante?.idEmpresaContratante ?? null,
-        }
-      );
-      if (response && typeof response.ok === 'boolean' && !response.ok) {
-        const error = await response.json().catch(() => ({}));
-        throw new Error(typeof error?.detail === 'string' ? error.detail : `Error del servicio PDF (${response.status}).`);
-      }
-
-      if (response?.data?.pdf_base64) {
-        pdf_base64 = response.data.pdf_base64;
-      } else if (response?.pdf_base64) {
-        pdf_base64 = response.pdf_base64;
-      } else if (response && typeof response.json === 'function') {
-        const data = await response.json();
-        pdf_base64 = data?.pdf_base64 || '';
-      }
-
-      if (!pdf_base64) {
-        toast({
-          title: 'No se pudo generar el documento',
-          description: 'La respuesta del servicio no devolvió el PDF de tratamiento de datos.',
-          variant: 'destructive',
-        });
-        return;
-      }
-
-      // QA: generar y descargar también debe guardar el PDF en Seguridad (tipo 73).
-      const pdfBase64 = String(pdf_base64).replace(/^data:[^,]*;base64,/i, '').replace(/\s/g, '');
-      if (!pdfBase64.startsWith('JVBERi0')) {
-        throw new Error('El servicio no devolvió un PDF válido.');
-      }
-      const idRegistroPersonal = Number(
-        aspirante?.IdRegistroPersonal ?? aspirante?.idRegistroPersonal ?? aspirante?.id ?? 0
-      );
-      if (!Number.isSafeInteger(idRegistroPersonal) || idRegistroPersonal <= 0) {
-        throw new Error('No se encontró el IdRegistroPersonal del trabajador.');
-      }
-
-      const documento = {
-        IdTipoDocumentacion: 73,
-        Nombre: `Tratamiento_Datos_${idRegistroPersonal}.pdf`,
-        DocumentoBase64: `data:application/pdf;base64,${pdfBase64}`,
-        Formato: 'application/pdf',
-        OrigenCarpetaDigital: 'SEGURIDAD',
-        IdVinculacionLaboral: idVinculacionParaPdf,
-        IdVinculacionLaboralConsulta: idVinculacionParaPdf,
-      };
-      const payload = {
-        idRegistroPersonal,
-        ...(idVinculacionParaPdf ? { idVinculacionLaboral: idVinculacionParaPdf } : {}),
-        documentos_seguridad: [{
-          IdTipoDocumentacion: 73,
-          Nombre: documento.Nombre,
-          DocumentoCargado: documento.DocumentoBase64,
-          Formato: documento.Formato,
-        }],
-      };
-      const respuestaGuardado = await RegistrarDocumentosSeguridad(payload);
-      if (!respuestaGuardado?.ok) {
-        const errorApi = await respuestaGuardado?.json().catch(() => ({}));
-        throw new Error(errorApi?.detail || `No se pudo guardar el documento 73 (HTTP ${respuestaGuardado?.status || 'desconocido'}).`);
-      }
-
-      setDocumentos((prev) => [
-        ...(Array.isArray(prev) ? prev : []).filter(
-          (doc) => String(doc?.IdTipoDocumentacion) !== '73'
-        ),
-        documento,
-      ]);
-      descargarDocumento(documento);
-      toast({
-        title: 'Tratamiento de datos adjuntado',
-        description: 'El documento 73 quedó guardado en Selección y se descargó.',
-      });
-    } catch (error) {
-      console.error('Error generando o adjuntando tratamiento de datos:', error);
-      toast({
-        title: 'No se pudo adjuntar el tratamiento de datos',
-        description: error?.message || 'Revise el servicio de documentos de seguridad en QA.',
-        variant: 'destructive',
-      });
+      await sincronizarTratamiento73EnCarpeta(obtenerIdRegistroPersonal(), documentos);
     } finally {
       setGenerandoTratamientoDatos(false);
     }
@@ -2517,7 +2374,7 @@ const renderCarpetaSaludOcupacional = () => (
           className={
             esCarpetaOperaciones
               ? 'w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] max-h-[calc(100vh-1rem)] overflow-hidden rounded-2xl border-0 p-0 shadow-2xl sm:max-w-[850px] sm:rounded-3xl'
-              : 'left-2 right-2 top-1/2 w-auto min-w-0 max-w-none -translate-y-1/2 translate-x-0 max-h-[calc(100dvh-1rem)] overflow-y-auto overflow-x-hidden rounded-2xl border-0 p-0 shadow-2xl sm:left-1/2 sm:right-auto sm:w-full sm:max-w-[850px] sm:-translate-x-1/2 sm:max-h-[90vh] sm:rounded-3xl'
+              : `left-2 right-2 top-1/2 w-auto min-w-0 max-w-none -translate-y-1/2 translate-x-0 max-h-[calc(100dvh-1rem)] overflow-y-auto overflow-x-hidden rounded-2xl border-0 p-0 shadow-2xl sm:left-1/2 sm:right-auto sm:w-[calc(100vw-2rem)] ${esCarpetaIngreso ? 'sm:max-w-[1000px]' : 'sm:max-w-[850px]'} sm:-translate-x-1/2 sm:max-h-[90vh] sm:rounded-3xl`
           }
         >
         <div className="min-w-0 w-full overflow-x-hidden rounded-t-3xl bg-gradient-to-br from-yellow-50 via-white to-emerald-50 px-0 pt-0 pb-0">
@@ -2611,16 +2468,16 @@ const renderCarpetaSaludOcupacional = () => (
 
             {esCarpetaIngreso && (
               <Tabs value={tab} onValueChange={setTab} className="mt-4 w-full min-w-0 sm:mt-6">
-                <TabsList className="mb-2 grid h-auto w-full min-w-0 grid-cols-1 gap-1 rounded-xl border border-emerald-100 bg-emerald-50 p-1 shadow-sm sm:flex sm:justify-start sm:gap-2">
-                  <TabsTrigger value="ingreso" className="min-w-0 whitespace-normal rounded-lg px-2 py-2 text-xs font-semibold sm:shrink-0 sm:px-6 sm:text-base data-[state=active]:bg-yellow-400 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:border-yellow-500 data-[state=active]:border">
+                <TabsList className="mb-2 grid h-auto w-full min-w-0 grid-cols-1 gap-1 rounded-xl border border-emerald-100 bg-emerald-50 p-1 shadow-sm sm:grid-cols-3 sm:gap-2">
+                  <TabsTrigger value="ingreso" className="min-w-0 whitespace-normal rounded-lg px-2 py-2 text-xs font-semibold w-full sm:px-2 sm:text-sm lg:text-base data-[state=active]:bg-yellow-400 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:border-yellow-500 data-[state=active]:border">
                     Documentos de Aspirante {indicadorPendientes(pendientesIngreso)}
                   </TabsTrigger>
 
-                  <TabsTrigger value="seguridad" className="min-w-0 whitespace-normal rounded-lg px-2 py-2 text-xs font-semibold sm:shrink-0 sm:px-6 sm:text-base data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:border-orange-600 data-[state=active]:border">
+                  <TabsTrigger value="seguridad" className="min-w-0 whitespace-normal rounded-lg px-2 py-2 text-xs font-semibold w-full sm:px-2 sm:text-sm lg:text-base data-[state=active]:bg-orange-500 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:border-orange-600 data-[state=active]:border">
                     Documentos de Selección {indicadorPendientes(pendientesSeleccion)}
                   </TabsTrigger>
 
-                  <TabsTrigger value="contratacion" className="min-w-0 whitespace-normal rounded-lg px-2 py-2 text-xs font-semibold sm:shrink-0 sm:px-6 sm:text-base data-[state=active]:bg-emerald-500 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:border-emerald-600 data-[state=active]:border">
+                  <TabsTrigger value="contratacion" className="min-w-0 whitespace-normal rounded-lg px-2 py-2 text-xs font-semibold w-full sm:px-2 sm:text-sm lg:text-base data-[state=active]:bg-emerald-500 data-[state=active]:text-white data-[state=active]:shadow-lg data-[state=active]:border-emerald-600 data-[state=active]:border">
                     Documentos de Contratación {indicadorPendientes(pendientesContratacion)}
                   </TabsTrigger>
                 </TabsList>
@@ -2890,7 +2747,7 @@ const renderCarpetaSaludOcupacional = () => (
                       const hasFile = esTratamientoDatos
                         ? !!(docDirecto?.DocumentoBase64 || docDirecto?.DocumentoCargado)
                         : !!docDirecto;
-                      const puedeGenerarTratamiento = esTratamientoDatos && !hasFile && !!docFirma42;
+                      const puedeGenerarTratamiento = esTratamientoDatos && !hasFile && !!docFirma42 && !soloLectura && !esHistorico;
 
                       return (
                         <div key={req.id} className="border-2 border-orange-200 rounded-2xl p-6 bg-white/90 shadow-lg flex flex-col justify-between h-full group w-full hover:shadow-2xl transition-shadow duration-200">
@@ -2956,7 +2813,7 @@ const renderCarpetaSaludOcupacional = () => (
                                 >
                                   <Download className="w-4 h-4 mr-2" />
                                   {puedeGenerarTratamiento
-                                    ? (generandoTratamientoDatos ? 'Generando y adjuntando...' : 'Generar, adjuntar y descargar')
+                                    ? (generandoTratamientoDatos ? 'Generando y adjuntando...' : 'Generar y adjuntar')
                                     : 'Descargar'}
                                 </Button>
 

@@ -1180,28 +1180,6 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
     }
   };
 
-  const getLogoBase64 = async (LOGO) => {
-    let res = null;
-    switch (LOGO) {
-      case 'LOGO1':
-        res = await fetch('/LOGO/LOGOPRINCIPAL.png');
-        break;
-      case 'LOGO2':
-        res = await fetch('/LOGO/LOGO_MANTENER_INGENIERIA.png?v=2');
-        break;
-      default:
-        res = await fetch('/LOGO/LOGOPRINCIPAL.png');
-        break;
-    }
-
-    const blob = await res.blob();
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve(reader.result);
-      reader.readAsDataURL(blob);
-    });
-  };
-
 // QA: nunca intentar descargar como PDF una respuesta HTTP fallida o vacía.
 const extraerPdfSeleccion = async (respuesta, nombreDocumento) => {
   if (respuesta && typeof respuesta.ok === 'boolean' && !respuesta.ok) {
@@ -1255,8 +1233,7 @@ const handleDescargarReferencia = async (ref) => {
     }
 
     const campos = {
-      LOGO: await getLogoBase64('LOGO1'),
-      LOGO2: await getLogoBase64('LOGO2'),
+
 
       EMPRESA_REFERENCIADA: (ref?.Compania || '').toUpperCase(),
       CARGO: (ref?.Cargo || '').toUpperCase(),
@@ -1320,14 +1297,19 @@ const handleDescargarReferencia = async (ref) => {
       if (!firmaDigital) {
         throw new Error('No se encontró la firma digital del aspirante (documento 42).');
       }
+      // El registro inicial genera la firma en la fecha de registro, no de expedición de la cédula.
+      const fechaRegistro = aspirante?.fechaRegistro || aspirante?.FechaRegistro || null;
+      const fechaFirmaRegistro = fechaRegistro ? String(fechaRegistro).slice(0, 10) : '';
+      if (!fechaFirmaRegistro) {
+        throw new Error('No se encontró la fecha de registro para generar el tratamiento de datos.');
+      }
       const campos = {
-        LOGO: await getLogoBase64('LOGO1'),
-        LOGO2: await getLogoBase64('LOGO2'),
+
         NOMBRES: `${formData?.nombres || ''} ${formData?.apellidos || ''}`.trim(),
         TIPO_IDENTIFICACION: formData?.DescripcionTipoIdentificacion || '',
         NUMERO_IDENTIFICACION: formData?.cedula || formData?.NumeroIdentificacion || '',
         CIUDAD_EXPEDICION: formData?.lugarExpedicion || '',
-        FECHA_FIRMA: formData?.fechaExpedicion || '',
+        FECHA_FIRMA: fechaFirmaRegistro,
         FIRMA: firmaDigital,
         EMAIL: formData?.email || '',
       };
@@ -1348,7 +1330,8 @@ const handleDescargarReferencia = async (ref) => {
 
       // Si ya está adjunto, reutilizar el documento guardado sin duplicarlo.
       const existente = obtenerTratamientoDatosGuardado();
-      if (existente) {
+      const empresaAsignada = empresaContratanteActual?.IdEmpresaContratante ?? formData?.IdEmpresaContratante ?? null;
+      if (existente && empresaAsignada == null) {
         descargarDocumento(existente);
         return;
       }
@@ -1371,6 +1354,12 @@ const handleDescargarReferencia = async (ref) => {
           DocumentoBase64: `data:application/pdf;base64,${pdfBase64}`,
           Formato: 'application/pdf',
         };
+        // Conservar el PDF de autorización ya archivado. La descarga por empresa
+        // es una presentación posterior y no reemplaza la evidencia original.
+        if (existente) {
+          descargarDocumento(documento);
+          return;
+        }
         const payload = {
           idRegistroPersonal,
           ...(idVinculacion ? { idVinculacionLaboral: idVinculacion } : {}),
@@ -1705,17 +1694,9 @@ if (experienciasValidas.length > 0) {
 }
 
 console.log('observacionExperiencia final:', observacionExperiencia);
-const idEmpresaEntrevista = Number(
-  empresaContratanteActual?.IdEmpresaContratante ?? formData?.IdEmpresaContratante
-);
-if (![1, 2].includes(idEmpresaEntrevista)) {
-  toast({ title: 'Empresa contratante no identificada', description: 'No se puede generar la entrevista sin confirmar si corresponde a ALP o Mantener Ingeniería.', variant: 'destructive' });
-  return;
-}
-const logoEntrevista = await getLogoBase64(idEmpresaEntrevista === 2 ? 'LOGO2' : 'LOGO1');
+const idEmpresaEntrevista = empresaContratanteActual?.IdEmpresaContratante ?? formData?.IdEmpresaContratante ?? null;
+// El backend resuelve el logo según la empresa confirmada; sin empresa, no imprime logo.
 const campos = {
-  LOGO: logoEntrevista,
-  LOGO2: logoEntrevista,
   NOMBRES: ((formData?.nombres || '').toUpperCase() + ' ' + (formData?.apellidos || '').toUpperCase()).trim(),
   DOCUMENTO: formData?.cedula || '',
   BARRIO: (formData?.datosAdicionales?.[0]?.Barrio || '').toUpperCase(),
@@ -1990,9 +1971,9 @@ console.log('campos completos:', campos);
       const response = await upsertAsignacionCargoCliente(payload);
       if (response.ok) {
         toast({
-          title: 'Asignación cargo',
-          description: 'Asignación cargo cliente guardada con éxito.',
-          variant: 'success',
+          title: 'Asignación guardada correctamente',
+          description: 'El cargo, cliente y salario se guardaron con éxito.',
+          className: 'seleccion-toast-exito bg-white border-emerald-500 border-2 text-slate-900 shadow-xl',
         });
       }
     } catch (error) {
@@ -2064,7 +2045,7 @@ console.log('campos completos:', campos);
     if (estadoInt === 24) {
       if (!tieneCargoCompleto || !tieneClienteCompleto || !tieneSalarioCompleto) {
         window.alert(
-          'No es posible avanzar a contratación\n\nPara avanzar a contratación debe tener cargo, cliente y salario completos.'
+          'No es posible avanzar a contratación\n\nComplete el cargo, cliente y salario y oprima el botón Guardar en Asignación de Cargo y Cliente. Luego intente avanzar nuevamente.'
         );
         return;
       }
@@ -2183,26 +2164,34 @@ console.log('campos completos:', campos);
     }
 
     if (response.ok) {
-      if (estadoInt === 28) {
-        window.alert(
-          `Candidato rechazado correctamente.\n\nMotivo: ${motivoCierreFinal}`
-        );
-      } else if (estadoInt === 24) {
-        window.alert(
-          'Estado actualizado correctamente.\n\nEl candidato avanzó a Contratación.'
-        );
-      } else {
-        window.alert(
-          'Estado actualizado correctamente.\n\nEl estado del proceso fue actualizado con éxito.'
-        );
-      }
+      toast({
+        title: 'Estado actualizado correctamente',
+        description: estadoInt === 28
+          ? `Candidato rechazado correctamente. Motivo: ${motivoCierreFinal}`
+          : estadoInt === 24
+            ? 'El candidato avanzó a Contratación exitosamente.'
+            : 'El estado del proceso fue actualizado con éxito.',
+        className: 'seleccion-toast-exito bg-white border-emerald-500 border-2 text-slate-900 shadow-xl',
+      });
     } else {
+      const cuerpoError = typeof response?.clone === 'function'
+        ? await response.clone().json().catch(() => null)
+        : null;
+      const detalle = cuerpoError?.detail || response?.data?.detail || response?.detail;
+      if (estadoInt === 24 && typeof detalle === 'string' && /cargo, cliente y salario/i.test(detalle)) {
+        window.alert('No es posible avanzar a contratación.\n\nComplete el cargo, cliente y salario y oprima el botón Guardar en Asignación de Cargo y Cliente, incluso si los datos ya aparecen diligenciados desde la RQ. Luego intente nuevamente.');
+        return;
+      }
       window.alert(
         'No fue posible actualizar el estado.\n\nVerifique la información e intente nuevamente.'
       );
     }
   } catch (error) {
     const detalleError = String(error?.response?.data?.detail || error?.message || '');
+    if (parseInt(formData.estadoProceso, 10) === 24 && /cargo, cliente y salario/i.test(detalleError)) {
+      window.alert('No es posible avanzar a contratación.\n\nComplete el cargo, cliente y salario y oprima el botón Guardar en Asignación de Cargo y Cliente, incluso si los datos ya aparecen diligenciados desde la RQ. Luego intente nuevamente.');
+      return;
+    }
     if (detalleError.includes('documentos obligatorios de Seguridad')) {
       setDocumentosSeguridadFaltantes(detalleError.split('Documentos pendientes:')[1]?.trim().split(';').map(s => s.trim()).filter(Boolean) || ['Revise los documentos de Seguridad']);
       return;
@@ -3239,7 +3228,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
       if (!tieneCargoCompleto || !tieneClienteCompleto || !tieneSalarioCompleto) {
          toast({
             title: 'No es posible avanzar a contratación',
-            description: 'Para avanzar a contratación debe tener cargo, cliente y salario completos.',
+            description: 'Complete el cargo, cliente y salario y oprima el botón Guardar en Asignación de Cargo y Cliente. Luego intente avanzar nuevamente.',
             variant: 'destructive',
          });
          return;

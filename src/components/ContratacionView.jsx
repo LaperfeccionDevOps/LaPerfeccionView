@@ -2228,6 +2228,32 @@ const currentIdsKey = currentItems
 
   const descargarContrato = async (aspirante) => {
     try {
+      // Los contratos originales de migración se consultan en Carpeta Digital.
+      // Validar el ciclo en el servidor antes de generar cualquier PDF.
+      const idReg = getIdRegistroPersonal(aspirante);
+      if (!idReg) throw new Error("No se pudo identificar al trabajador.");
+      const api = API_BASE_URL.endsWith('/api') ? API_BASE_URL : `${API_BASE_URL}/api`;
+      const respuesta = await fetch(
+        `${api}/aspirante_detalle/${encodeURIComponent(String(idReg))}/ciclos`,
+        { method: 'GET', headers: buildAuthHeaders() }
+      );
+      if (!respuesta.ok) throw new Error("No fue posible verificar el ciclo laboral. Intenta nuevamente.");
+      const detalle = await respuesta.json();
+      if (detalle?.ok !== true || Number(detalle?.persona?.IdRegistroPersonal) !== Number(idReg) ||
+          !Object.prototype.hasOwnProperty.call(detalle.persona, 'FechaIngresoHistorica')) {
+        throw new Error("No fue posible verificar el origen de la vinculación laboral.");
+      }
+      const ciclo = detalle.vinculacionActual;
+      const reintegro = ciclo && Number(ciclo.IdRegistroPersonal) === Number(idReg) &&
+        String(ciclo.TipoVinculacion || '').toUpperCase() === 'REINTEGRO' &&
+        ['ACTIVO', 'EN_PROCESO'].includes(String(ciclo.EstadoVinculacion || '').toUpperCase());
+      if (detalle.persona.FechaIngresoHistorica && !reintegro) {
+        toast({
+          title: "Trabajador migrado",
+          description: "La generación de contratos no aplica a esta vinculación histórica. Consulta el contrato original en Carpeta Digital, Documentos de Contratación.",
+        });
+        return;
+      }
       const empresa = getEmpresaContratante(aspirante);
 
       // 🔒 Nunca generar el contrato ALP por defecto si el ciclo no tiene empresa.
@@ -2252,7 +2278,7 @@ const currentIdsKey = currentItems
 
       const contractData = await buildContractData(aspirante);
 
-      console.log("CONTRATO DATA FINAL:", contractData);
+      // No registrar datos personales del contrato en la consola.
 
       const idTipoContrato = Number(
         contractData?.IdTipoContrato ??

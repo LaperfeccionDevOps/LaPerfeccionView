@@ -45,6 +45,7 @@ const styles = StyleSheet.create({
   inlineCell: { paddingVertical: 3, minHeight: 19 },
   fechaContenedor: { width: "50%", borderRightWidth: 0.7, borderBottomWidth: 0.7, alignSelf: "stretch" },
   fechaTitulo: { paddingHorizontal: 5, paddingVertical: 2, borderBottomWidth: 0.7 },
+  fechaEtiqueta: { alignSelf: "stretch", textAlign: "center", borderBottomWidth: 0.7, paddingVertical: 3 },
   fechaValor: { alignItems: "center", justifyContent: "center", minHeight: 25, paddingVertical: 3, flexGrow: 1 },
   label: { fontSize: 7.5, fontWeight: "bold" },
   value: { fontSize: 8.1, marginTop: 2 },
@@ -97,7 +98,7 @@ const CampoFecha = ({ label, fecha }) => (
     <View style={styles.fechaRow}>
       {[["DÍA", fecha.dia], ["MES", fecha.mes], ["AÑO", fecha.anio]].map(([titulo, valor], i) => (
         <View key={titulo} style={i === 2 ? styles.fechaColFinal : styles.fechaCol}>
-          <Text style={styles.label}>{titulo}</Text>
+          <Text style={[styles.label, styles.fechaEtiqueta]}>{titulo}</Text>
           <View style={styles.fechaValor}><Text>{valor}</Text></View>
         </View>
       ))}
@@ -132,8 +133,8 @@ export default function CreateContractObraLaborMI({ data = {} }) {
         <FilaCuatro izquierda="Correo electrónico" valorIzquierda={pick(data.correo,data.email)} derecha="Celular" valorDerecha={data.celular}/>
         <View style={styles.row}><Campo label="FECHA DE NACIMIENTO y NACIONALIDAD:" value={[formatoFecha(pick(data.fechaNacimiento,data.fecha_nacimiento,data.FechaNacimiento,d0.FechaNacimiento,d0.fechaNacimiento)),txt(pick(data.nacionalidad,data.Nacionalidad,d0.Nacionalidad,d0.nacionalidad))].filter(Boolean).join(" / ")}/><Campo label="CARGO QUE DESEMPEÑARÁ LA PERSONA TRABAJADORA:" value={pick(data.cargo_nombre,data.cargo)}/></View>
         <View style={styles.row}><CampoLinea label="SALARIO:" value={salario ? `$ ${salario}` : ""}/><CampoLinea label="PERIODOS DE PAGO:" value="Mensual"/></View>
-        <View style={styles.row}><Campo label="DURACIÓN DEL CONTRATO:" value={pick(data.duracion_obra_labor, data.duracionObraLabor, data.DuracionObraLabor)}/><CampoFecha label="FECHA DE INICIACIÓN DE LABORES:" fecha={inicio}/></View>
-        <View style={styles.row}><Campo label="OBRA O LABOR DETERMINADA:" value={pick(data.obra_labor_determinada, data.obraLaborDeterminada, data.ObraLaborDeterminada)} /><Campo label="LUGAR DONDE DESEMPEÑARÁ LAS LABORES" value="BOGOTÁ o el lugar donde sea contratada LA PERSONA TRABAJADORA que sea distinto a Bogotá o en cualquier lugar del Territorio Nacional Colombiano donde EL EMPLEADOR desarrolle operaciones." /></View>
+        <View style={styles.row}><Campo label="DURACIÓN DEL CONTRATO:" value={pick(data.duracion_obra_labor, data.duracionObraLabor, data.DuracionObraLabor, "Por la duración de una obra o labor determinada.")}/><CampoFecha label="FECHA DE INICIACIÓN DE LABORES:" fecha={inicio}/></View>
+        <View style={styles.row}><Campo label="LUGAR DONDE DESEMPEÑARÁ LAS LABORES" value="BOGOTÁ o el lugar donde sea contratada LA PERSONA TRABAJADORA que sea distinto a Bogotá o en cualquier lugar del Territorio Nacional Colombiano donde EL EMPLEADOR desarrolle operaciones." /><Campo label="OBRA O LABOR DETERMINADA:" value={pick(data.obra_labor_determinada, data.obraLaborDeterminada, data.ObraLaborDeterminada)} /></View>
       </View>
       {CLAUSULAS_MI.map((clausula, i) => <Clausula key={i} value={clausula} />)}
       <View style={styles.signatures} wrap={false}>

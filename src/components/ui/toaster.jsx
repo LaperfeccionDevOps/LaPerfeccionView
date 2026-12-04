@@ -11,6 +11,10 @@ import React from 'react';
 
 export function Toaster() {
 	const { toasts } = useToast();
+	const mostrarArriba = toasts.some((item) =>
+		item.open !== false && typeof item.className === 'string' &&
+		item.className.split(/\s+/).includes('seleccion-toast-exito')
+	);
 
 	return (
 		<ToastProvider>
@@ -34,7 +38,9 @@ export function Toaster() {
 					</Toast>
 				);
 			})}
-			<ToastViewport />
+			<ToastViewport
+				style={mostrarArriba ? { top: 16, bottom: 'auto', right: 16, zIndex: 2147483647 } : undefined}
+			/>
 		</ToastProvider>
 	);
 }
