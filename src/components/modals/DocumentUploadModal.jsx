@@ -2413,7 +2413,7 @@ const renderCarpetaSaludOcupacional = () => (
                 >
                 Gestiona la documentación para{' '}
                 <span className="font-semibold text-emerald-800">
-                  {aspirante.nombres} {aspirante.apellidos}
+                  {`${aspirante?.nombres || ''} ${aspirante?.apellidos || ''}`.trim().toUpperCase()}
                 </span>.
               </DialogDescription>
 
