@@ -1972,7 +1972,9 @@ console.log('campos completos:', campos);
       if (response.ok) {
         toast({
           title: 'Asignación guardada correctamente',
-          description: 'El cargo, cliente y salario se guardaron con éxito.',
+          description: payload.IdCargo > 0 && payload.IdCliente > 0 && Number.isFinite(payload.Salario) && payload.Salario > 0
+            ? 'El cargo, salario y cliente se guardaron correctamente.'
+            : 'El cargo se guardó correctamente.',
           className: 'seleccion-toast-exito bg-white border-emerald-500 border-2 text-slate-900 shadow-xl',
         });
       }
@@ -3179,7 +3181,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
         console.error('[Selección] Validación guardada; documento 68 pendiente:', errorAdjunto);
         toast({
           title: 'Referencia guardada, consolidado pendiente',
-          description: errorAdjunto?.message || 'No se pudo adjuntar el PDF consolidado. Puede reintentarlo desde Referencias.',
+          description: errorAdjunto?.message || 'No se pudo adjuntar el PDF consolidado. Informe al administrador para recuperar el documento.',
           variant: 'destructive',
         });
       }
@@ -4577,7 +4579,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                               </div>
                           </div>
                           {/* Recuperación de adjuntos sin volver a validar la experiencia. */}
-                          {Array.isArray(formData?.experienciaLaboral) &&
+                          {false && Array.isArray(formData?.experienciaLaboral) &&
                             formData.experienciaLaboral.some(ref =>
                               Array.isArray(ref?.validaciones)
                                 ? ref.validaciones.length > 0

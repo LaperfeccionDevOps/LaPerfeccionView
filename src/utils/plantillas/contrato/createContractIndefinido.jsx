@@ -1,5 +1,6 @@
 import React from "react";
 import { Document, Page, Text, View, StyleSheet, Image, Font } from "@react-pdf/renderer";
+import logoEmpresaALP from "../../../assets/contratos/LOGO_EMPRESA_NIT.png";
 
 /* =========================
    EVITAR PARTICIÓN DE PALABRAS
@@ -616,7 +617,7 @@ const expedidaEn = upper(
         {/* HEADER */}
         <View fixed style={styles.headerFixed}>
           {/* Logo izquierda (ASEOS) */}
-          <Image style={styles.headerLogoLeft} src="/LOGO/LOGOPRINCIPAL.png" />
+          <Image style={styles.headerLogoLeft} src={logoEmpresaALP} />
 
           {/* Título centrado */}
           <View style={styles.headerTitleWrap}>
