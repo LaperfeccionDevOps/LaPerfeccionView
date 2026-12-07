@@ -17,8 +17,8 @@ import AspiranteDetailModal from '@/components/modals/AspiranteDetailModal';
 const SeleccionView = () => {
   const { user } = useAuth();
   const esSuperAdministrador = user?.role === 'Super Administrador';
-  const { aspirantes, updateAspirante, loadAspirantes, token } = useAspirantes();
-  const [filteredAspirantes, setFilteredAspirantes] = useState([]);
+  const { aspirantes, total, loading, error, updateAspirante, loadAspirantes, token } = useAspirantes({ paginadoSeleccion: true });
+  const [consultaPendiente, setConsultaPendiente] = useState(true);
   // Empresas de RQ activas: dato de consulta, sin alterar el aspirante ni su vinculacion laboral.
   const [empresasPorRQ, setEmpresasPorRQ] = useState({});
   
@@ -37,32 +37,46 @@ const SeleccionView = () => {
   const [itemsPerPage] = useState(10);
   const [sortConfig, setSortConfig] = useState({ key: null, direction: 'ascending' });
 
- useEffect(() => {
-  let filtered = aspirantes;
+  // Los filtros y la paginación se aplican en el backend, antes de descargar filas.
+  const estadosSeleccion = {
+    NUEVO: 18,
+    ENTREVISTA: 19,
+    'ENTREVISTA JEFE INMEDIATO': 20,
+    EXAMENES: 21,
+    SEGURIDAD: 22,
+    'AVANZA A CONTRATACION': 24,
+    REFERENCIACION: 26,
+    'DESISTE DEL PROCESO': 27,
+    RECHAZADO: 28,
+  };
+  const estadoNormalizado = estadoFilter.trim().toUpperCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const idEstado = estadosSeleccion[estadoNormalizado];
 
-  filtered = filtered.filter(
-    asp => (asp.estado || '').trim().toUpperCase() !== 'CONTRATADO'
-  );
+  useEffect(() => {
+    let vigente = true;
+    setConsultaPendiente(true);
+    const timer = setTimeout(async () => {
+      await loadAspirantes({
+        limit: itemsPerPage,
+        offset: (currentPage - 1) * itemsPerPage,
+        idEstado,
+        search: searchTerm,
+        fechaDesde: dateFilter,
+        fechaHasta: dateFilter,
+      });
+      if (vigente) setConsultaPendiente(false);
+    }, 300);
+    return () => { vigente = false; clearTimeout(timer); };
+  }, [currentPage, itemsPerPage, idEstado, searchTerm, dateFilter, loadAspirantes]);
 
-  if (estadoFilter !== 'todos') {
-    filtered = filtered.filter(asp => asp.estado.trim() === estadoFilter.trim());
-  }
-
-  if (searchTerm) {
-    const lowerTerm = searchTerm.toLowerCase();
-    filtered = filtered.filter(asp =>
-      `${asp.nombres} ${asp.apellidos}`.toLowerCase().includes(lowerTerm) ||
-      (asp.cedula && asp.cedula.includes(lowerTerm))
-    );
-  }
-
-  if (dateFilter) {
-    filtered = filtered.filter(asp => asp.fechaRegistro && asp.fechaRegistro.startsWith(dateFilter));
-  }
-
-  setFilteredAspirantes(filtered);
-  setCurrentPage(1);
-}, [estadoFilter, searchTerm, dateFilter, aspirantes]);
+  const cargandoListado = loading || consultaPendiente;
+  useEffect(() => {
+    if (!cargandoListado && !error) {
+      const ultimaPagina = Math.max(1, Math.ceil(total / itemsPerPage));
+      if (currentPage > ultimaPagina) setCurrentPage(ultimaPagina);
+    }
+  }, [cargandoListado, error, total, itemsPerPage, currentPage]);
 
   // Handlers
   const handleStatusChangeRequest = (aspirante, newStatus) => {
@@ -70,7 +84,7 @@ const SeleccionView = () => {
     setStatusModalState({ isOpen: true, aspirante, newStatus });
   };
 
-  const confirmStatusUpdate = (details) => {
+  const confirmStatusUpdate = async (details) => {
     const { aspirante, newStatus } = statusModalState;
     const newHistoryEntry = {
         estado: newStatus,
@@ -82,7 +96,8 @@ const SeleccionView = () => {
         estado: newStatus,
         historialEstados: aspirante.historialEstados ? [...aspirante.historialEstados, newHistoryEntry] : [newHistoryEntry]
     };
-    updateAspirante(updatedAspirante);
+    await updateAspirante(updatedAspirante);
+    await loadAspirantes();
     toast({ title: "✅ Estado Actualizado", description: `El aspirante ha sido movido a "${getEstadoInfo(newStatus).label}".` });
     setStatusModalState({ isOpen: false, aspirante: null, newStatus: null });
   };
@@ -119,8 +134,9 @@ const SeleccionView = () => {
     setDetailModalState({ isOpen: true, aspirante: aspiranteParaDetalle });
   };
 
-  const handleDetailSave = (updatedAspiranteData) => {
-      updateAspirante(updatedAspiranteData);
+  const handleDetailSave = async (updatedAspiranteData) => {
+      await updateAspirante(updatedAspiranteData);
+      await loadAspirantes();
       toast({ title: "💾 Información Actualizada", description: "Los detalles del aspirante han sido guardados." });
       setDetailModalState({ isOpen: false, aspirante: null });
   };
@@ -324,7 +340,7 @@ const SeleccionView = () => {
   };
 
   const sortedData = useMemo(() => {
-    let sortableItems = [...filteredAspirantes];
+    let sortableItems = [...aspirantes];
     if (sortConfig.key !== null) {
         sortableItems.sort((a, b) => {
             if (a[sortConfig.key] < b[sortConfig.key]) return sortConfig.direction === 'ascending' ? -1 : 1;
@@ -333,11 +349,11 @@ const SeleccionView = () => {
         });
     }
     return sortableItems;
-  }, [filteredAspirantes, sortConfig]);
+  }, [aspirantes, sortConfig]);
 
   const indexOfLastItem = currentPage * itemsPerPage;
   const indexOfFirstItem = indexOfLastItem - itemsPerPage;
-  const currentItems = sortedData.slice(indexOfFirstItem, indexOfLastItem);
+  const currentItems = cargandoListado || error ? [] : sortedData;
   // Consulta solo los candidatos visibles sin ID de empresa, o sin nombre.
   // El nombre en el listado por si solo no basta para generar los PDF.
   // No consulta RQ para reemplazar la empresa de una vinculacion laboral real.
@@ -406,8 +422,16 @@ const SeleccionView = () => {
     return empresasPorRQ[String(id)]?.NombreEmpresaContratante || '';
   };
 
-  const totalPages = Math.ceil(sortedData.length / itemsPerPage);
-  const paginate = (pageNumber) => setCurrentPage(pageNumber);
+  const totalPages = Math.ceil(total / itemsPerPage);
+  const paginasVisibles = [...new Set([1, currentPage - 2, currentPage - 1,
+    currentPage, currentPage + 1, currentPage + 2, totalPages])]
+    .filter(page => page >= 1 && page <= totalPages).sort((a, b) => a - b);
+  const paginate = (pageNumber) => {
+    if (pageNumber >= 1 && pageNumber <= totalPages && pageNumber !== currentPage) {
+      setConsultaPendiente(true);
+      setCurrentPage(pageNumber);
+    }
+  };
 
   const SortIcon = ({ columnKey }) => {
     if (sortConfig.key !== columnKey) return <ArrowUpDown className="w-4 h-4 ml-2 text-gray-500 opacity-50" />;
@@ -496,14 +520,14 @@ return (
                         <Input 
                             placeholder="Nombre, apellido o cédula..." 
                             value={searchTerm} 
-                            onChange={(e) => setSearchTerm(e.target.value)} 
+                            onChange={(e) => { if (e.target.value !== searchTerm) { setConsultaPendiente(true); setCurrentPage(1); setSearchTerm(e.target.value); } }} 
                             className="pl-9 bg-white" 
                         />
                     </div>
                 </div>
                 <div className="md:col-span-3">
                     <Label className="mb-2 block text-sm font-semibold text-gray-700">Estado del Proceso</Label>
-                    <Select value={estadoFilter} onValueChange={setEstadoFilter}>
+                    <Select value={estadoFilter} onValueChange={(value) => { if (value !== estadoFilter) { setConsultaPendiente(true); setCurrentPage(1); setEstadoFilter(value); } }}>
                         <SelectTrigger className="bg-white">
                             <Filter className="w-4 h-4 mr-2 text-emerald-600" />
                             <SelectValue placeholder="Todos los estados" />
@@ -521,7 +545,7 @@ return (
                     <Input 
                         type="date" 
                         value={dateFilter} 
-                        onChange={(e) => setDateFilter(e.target.value)} 
+                        onChange={(e) => { if (e.target.value !== dateFilter) { setConsultaPendiente(true); setCurrentPage(1); setDateFilter(e.target.value); } }} 
                         className="bg-white"
                     />
                 </div>
@@ -533,6 +557,15 @@ return (
           </div>
 
           <div className="rounded-xl border border-gray-200 overflow-hidden shadow-sm min-w-0">
+            {cargandoListado && (
+              <div className="p-6 text-center text-gray-500" role="status">Cargando aspirantes...</div>
+            )}
+            {!cargandoListado && error && (
+              <div className="p-6 text-center text-red-600" role="alert">
+                {error}
+                <Button variant="outline" className="ml-3" onClick={() => loadAspirantes()}>Reintentar</Button>
+              </div>
+            )}
             {/* Tarjetas móviles exclusivas de SUPERADMIN. Se reutilizan datos y acciones de la tabla. */}
             {esSuperAdministrador && (
               <div className="space-y-3 p-3 md:hidden">
@@ -589,7 +622,7 @@ return (
                     </article>
                   );
                 })}
-                {currentItems.length === 0 && (
+                {currentItems.length === 0 && !cargandoListado && !error && (
                   <div className="rounded-xl bg-gray-50 px-3 py-8 text-center text-gray-500">
                     <Search className="mx-auto mb-2 h-8 w-8 text-gray-400" />
                     <p className="font-medium text-gray-900">No se encontraron aspirantes</p>
@@ -684,7 +717,7 @@ return (
                         </td>
                       </tr>
                   )})}
-                  {currentItems.length === 0 && (
+                  {currentItems.length === 0 && !cargandoListado && !error && (
                     <tr>
                         <td colSpan="7" className="px-6 py-8 text-center text-gray-500">
                             <div className="flex flex-col items-center gap-3">
@@ -701,22 +734,22 @@ return (
               </table>
             </div>
             {/* Pagination */}
-            {totalPages > 1 && (
+            {!cargandoListado && !error && total > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-4 border-t border-gray-200 bg-gray-50/50">
                     <div className="text-sm text-gray-500">
-                        {indexOfFirstItem + 1}-{Math.min(indexOfLastItem, sortedData.length)} de {sortedData.length}
+                        {indexOfFirstItem + 1}-{Math.min(indexOfLastItem, total)} de {total}
                     </div>
                     <div className="flex gap-1 items-center">
                         <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => paginate(currentPage - 1)} disabled={currentPage === 1}><ChevronLeft className="w-4 h-4" /></Button>
-                        {Array.from({ length: totalPages }, (_, i) => (
+                        {paginasVisibles.map((pagina) => (
                           <Button 
-                            key={i + 1} 
-                            variant={currentPage === i + 1 ? "default" : "outline"} 
+                            key={pagina} 
+                            variant={currentPage === pagina ? "default" : "outline"} 
                             size="sm" 
                             className={cn("h-8 w-8 p-0", esSuperAdministrador && "max-md:hidden")}
-                            onClick={() => paginate(i + 1)}
+                            onClick={() => paginate(pagina)}
                           >
-                            {i + 1}
+                            {pagina}
                           </Button>
                         ))}
                         <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => paginate(currentPage + 1)} disabled={currentPage === totalPages}><ChevronRight className="w-4 h-4" /></Button>

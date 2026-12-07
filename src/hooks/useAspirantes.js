@@ -1,5 +1,5 @@
 // src/hooks/useAspirantes.js
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
 
@@ -226,18 +226,39 @@ const getAccessToken = () => {
 /**
  * Hook principal
  */
-export const useAspirantes = () => {
+export const useAspirantes = ({ paginadoSeleccion = false } = {}) => {
   const [aspirantes, setAspirantes] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
+  // Paginación exclusiva de Selección; los demás consumidores conservan su flujo.
+  const [total, setTotal] = useState(0);
+  const ultimaConsulta = useRef({});
+  const controlador = useRef(null);
+  const solicitud = useRef(0);
+
   // 🧠 Cargar listado desde la API /api/aspirantes (con filtros opcionales)
-  const loadAspirantes = useCallback(async (filters = {}) => {
+  const loadAspirantes = useCallback(async (filters = paginadoSeleccion ? ultimaConsulta.current : {}) => {
+    let numero;
+    let abort;
+    if (paginadoSeleccion) {
+      ultimaConsulta.current = { ...filters };
+      numero = ++solicitud.current;
+      controlador.current?.abort();
+      abort = new AbortController();
+      controlador.current = abort;
+    }
     setLoading(true);
     setError(null);
 
     try {
       const params = new URLSearchParams();
+
+      if (paginadoSeleccion) {
+        params.set('paginado_seleccion', 'true');
+        params.set('limit', String(filters.limit ?? 10));
+        params.set('offset', String(filters.offset ?? 0));
+      }
 
       if (filters.fechaDesde) params.append('fecha_desde', filters.fechaDesde);
       if (filters.fechaHasta) params.append('fecha_hasta', filters.fechaHasta);
@@ -262,6 +283,7 @@ export const useAspirantes = () => {
       const resp = await fetch(url, {
         method: 'GET',
         headers,
+        ...(abort ? { signal: abort.signal } : {}),
       });
 
       if (!resp.ok) {
@@ -271,11 +293,28 @@ export const useAspirantes = () => {
       }
 
       const data = await resp.json();
+      if (paginadoSeleccion) {
+        if (abort.signal.aborted || numero !== solicitud.current) return;
+        if (!Array.isArray(data?.items) || !Number.isInteger(data?.total) || data.total < 0) {
+          throw new Error('El backend no devuelve el listado paginado de Selección');
+        }
+        setAspirantes(data.items.map(mapApiAspiranteToFront));
+        setTotal(data.total);
+        return;
+      }
       const mapped = Array.isArray(data) ? data.map(mapApiAspiranteToFront) : [];
       setAspirantes(mapped);
+      setTotal(mapped.length);
     } catch (err) {
+      if (paginadoSeleccion && (abort.signal.aborted || numero !== solicitud.current)) return;
       console.error('[useAspirantes] Error cargando aspirantes desde API:', err);
       setError(err.message || 'Error cargando aspirantes');
+
+      if (paginadoSeleccion) {
+        setAspirantes([]);
+        setTotal(0);
+        return;
+      }
 
       if (USE_SAMPLE_FALLBACK) {
         console.warn('[useAspirantes] Fallback activado: usando sampleData (solo UI)');
@@ -284,13 +323,22 @@ export const useAspirantes = () => {
         setAspirantes([]);
       }
     } finally {
-      setLoading(false);
+      if (!paginadoSeleccion || numero === solicitud.current) {
+        setLoading(false);
+      }
     }
-  }, []);
+  }, [paginadoSeleccion]);
 
   useEffect(() => {
-    loadAspirantes();
-  }, [loadAspirantes]);
+    if (!paginadoSeleccion) loadAspirantes();
+    // En Selección, la vista solicita la página y sus filtros.
+    return () => {
+      if (paginadoSeleccion) {
+        solicitud.current++;
+        controlador.current?.abort();
+      }
+    };
+  }, [loadAspirantes, paginadoSeleccion]);
 
   const saveAspirantesInState = (newAspirantes) => {
     setAspirantes(newAspirantes);
@@ -406,6 +454,7 @@ export const useAspirantes = () => {
 
   return {
     aspirantes,
+    total,
     loading,
     error,
     loadAspirantes,
