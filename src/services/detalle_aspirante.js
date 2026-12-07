@@ -49,7 +49,8 @@ export async function getDocumentacionIngreso(id, opciones = {}) {
 
 export async function getDocumentacionIngresoPorVinculacion(
   idRegistroPersonal,
-  idVinculacionLaboral
+  idVinculacionLaboral,
+  opciones = {}
 ) {
   const token = getToken();
 
@@ -58,6 +59,7 @@ export async function getDocumentacionIngresoPorVinculacion(
   );
 
   const response = await api.get(url, {
+    params: opciones,
     headers: {
       Authorization: `Bearer ${token}`,
     },

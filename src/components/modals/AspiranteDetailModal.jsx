@@ -495,6 +495,8 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
   const esSuperAdmin = user?.role === 'Super Administrador';
   // Estado para loader al abrir modal
   const [loadingAspiranteDetalle, setLoadingAspiranteDetalle] = useState(false);
+  const [vistaPreviaDetalle, setVistaPreviaDetalle] = useState(null);
+  const [errorCargaDetalle, setErrorCargaDetalle] = useState(null);
   const [listaCargo, setListaCargo] = useState([]);
   const [concepto, setconcepto] = useState(null);
   const [desempeñoReportado, setDesempeñoReportado] = useState(null);
@@ -677,24 +679,34 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
   useEffect(() => {
     if (!aspirante?.id || !isOpen) return;
 
+    let vigente = true;
+    setVistaPreviaDetalle(null);
+    setErrorCargaDetalle(null);
     setDetalleCiclos(null);
     setLoadingAspiranteDetalle(true);
 
     const fetchAspiranteDetalle = async () => {
       try {
+        const consultaCiclos = getAspirantePorCiclos(aspirante.id).catch(error => ({ error }));
         const response = await getAspirante(aspirante.id);
+        if (!vigente) return;
+        const persona = response?.data?.[0];
+        if (!persona) throw new Error('No se encontraron los datos personales.');
+        setVistaPreviaDetalle({ id: aspirante.id, persona });
 
          // Consulta adicional por ciclos. Si falla, el modal conserva
          // exactamente el comportamiento legado.
          let ciclosData = null;
          try {
-           const responseCiclos = await getAspirantePorCiclos(aspirante.id);
+           const responseCiclos = await consultaCiclos;
+           if (responseCiclos.error) throw responseCiclos.error;
            ciclosData = responseCiclos?.data || null;
          } catch (error) {
            console.error('No fue posible cargar la separación por ciclos:', error);
            ciclosData = null;
          }
 
+         if (!vigente) return;
          const vinculacionActualEmpresa = ciclosData?.vinculacionActual || null;
          // QA: la empresa de la vinculación real prevalece siempre. Para el
          // aspirante nuevo, consultar su RQ activa sin crear vinculaciones ficticias.
@@ -722,6 +734,7 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
              }
            }
          }
+         if (!vigente) return;
          const idEmpresaActual = [1, 2].includes(idEmpresaVinculacion)
            ? idEmpresaVinculacion
            : [1, 2].includes(idEmpresaDesdeLista)
@@ -767,64 +780,29 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
          // - Reintegro: carga únicamente documentos de la vinculación actual.
          // Si la consulta por vinculación falla, se usa el endpoint legado
          // para no bloquear la apertura del modal.
-         let documentos = null;
-
-         if (esReintegroActual) {
-           try {
-             documentos = await getDocumentacionIngresoPorVinculacion(
-               aspirante.id,
-               idVinculacionActual
-             );
-           } catch (error) {
-             console.error(
-               'No fue posible cargar documentos del ciclo actual. Se usa la consulta legado:',
-               error
-             );
-             documentos = await getDocumentacionIngreso(aspirante.id);
-           }
-         } else {
-           // Solo Selección: listado liviano; foto y firma conservan su contenido.
-           documentos = await getDocumentacionIngreso(aspirante.id, { incluir_contenido: false });
-           if (!Array.isArray(documentos?.data)) throw new Error('Respuesta documental inválida');
-           const idRegistro = aspirante.id;
-           documentos = { ...documentos, data: await Promise.all(documentos.data.map(async (doc) => {
-             if (doc.DocumentoBase64) return doc;
-             const liviano = { ...doc, _ingresoLiviano: true, _idRegistroIngreso: idRegistro };
-             if (![2, 42].includes(Number(doc.IdTipoDocumentacion))) return liviano;
-             return cargarContenidoIngreso(liviano);
-           })) };
-         }
-
-         let documentosSeguridadResp = null;
-
-         if (esReintegroActual) {
-           try {
-             documentosSeguridadResp = await obtenerDocumentoSeguridadBase64PorVinculacion(
-               aspirante.id,
-               idVinculacionActual
-             );
-           } catch (error) {
-             console.error(
-               'No fue posible cargar documentos de seguridad del ciclo actual. Se usa la consulta legado:',
-               error
-             );
-             documentosSeguridadResp = await getDocumentosSeguridad(aspirante.id);
-           }
-         } else {
-           documentosSeguridadResp = await getDocumentosSeguridad(aspirante.id);
-         }
-
-         const responseEntrevista = await entrevistaCandidatoService.listarPorRegistro(
-           aspirante.id,
-           idVinculacionActual
-         );
-
-         let responseMotivoCierre = null;
-         try {
-           responseMotivoCierre = await getMotivoCierre(aspirante.id);
-         } catch (error) {
-           responseMotivoCierre = null;
-         }
+         const opciones = { incluir_contenido: false };
+         const consultaIngreso = esReintegroActual
+           ? getDocumentacionIngresoPorVinculacion(aspirante.id, idVinculacionActual, opciones)
+           : getDocumentacionIngreso(aspirante.id, opciones);
+         const consultaSeguridad = esReintegroActual
+           ? obtenerDocumentoSeguridadBase64PorVinculacion(aspirante.id, idVinculacionActual)
+           : getDocumentosSeguridad(aspirante.id);
+         const [documentos, documentosSeguridadResp, responseEntrevista, responseMotivoCierre, asignacionCargoCliente] = await Promise.all([
+           consultaIngreso.then(async respuesta => {
+             if (!Array.isArray(respuesta?.data)) throw new Error('Respuesta documental inválida');
+             return { ...respuesta, data: await Promise.all(respuesta.data.map(async doc => {
+               if (doc.DocumentoBase64) return doc;
+               const liviano = { ...doc, _ingresoLiviano: true, _idRegistroIngreso: aspirante.id,
+                 _idVinculacionIngreso: esReintegroActual ? idVinculacionActual : null };
+               return [2, 42].includes(Number(doc.IdTipoDocumentacion)) ? cargarContenidoIngreso(liviano) : liviano;
+             })) };
+           }),
+           consultaSeguridad,
+           entrevistaCandidatoService.listarPorRegistro(aspirante.id, idVinculacionActual),
+           getMotivoCierre(aspirante.id).catch(error => { if (error?.response?.status === 404) return null; throw error; }),
+           getAsignacionCargoCliente(aspirante.id).catch(error => { if (error?.response?.status === 404) return {}; throw error; }),
+         ]);
+         if (!vigente) return;
 
         // ✅ entrevista SIEMPRE array
         const entrevistaArr = Array.isArray(responseEntrevista?.data)
@@ -888,13 +866,6 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
              ? motivoCierreGuardado
              : ''
          );
-
-        let asignacionCargoCliente = {};
-        try {
-          asignacionCargoCliente = await getAsignacionCargoCliente(aspirante.id);
-        } catch (error) {
-          console.error('Error al obtener detalle de aspirante:', error);
-        }
 
         if (response?.data && Array.isArray(response.data) && response.data.length > 0) {
           const fila = response.data[0];
@@ -1044,16 +1015,20 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
             setObservacionNucleoOriginal(obsNF || '');
         }
          } catch (error) {
+         if (vigente) setErrorCargaDetalle(error?.message || 'No fue posible cargar el detalle completo.');
          console.error('Error al obtener detalle de aspirante:', error);
          } finally {
+         if (vigente) {
          setIsAddingRefLab(false);
          setIndexValidacionExperiencia(null);
          setNombreContacto('');
          setLoadingAspiranteDetalle(false);
          }
+         }
       };
 
     fetchAspiranteDetalle();
+    return () => { vigente = false; };
   }, [aspirante?.id, isOpen]);
 
   // ✅ (CAMBIO) Guarda aspiranteDetalle cuando formData ya está actualizado (no al abrir)
@@ -1062,12 +1037,12 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
     try {
       if (!isOpen) return;
       if (!aspirante?.id) return;
-      if (!formData) return;
+      if (!formData || loadingAspiranteDetalle || errorCargaDetalle || String(formData.IdRegistroPersonal) !== String(aspirante.id)) return;
       localStorage.setItem('aspiranteDetalle', JSON.stringify(formData));
       } catch (e) {
       console.error('Error al guardar aspiranteDetalle en localStorage:', e);
       }
-  }, [isOpen, aspirante?.id, formData]);
+  }, [isOpen, aspirante?.id, formData, loadingAspiranteDetalle, errorCargaDetalle]);
 
   // =========================
   // ✅ VALIDACIÓN OBLIGATORIA: Certificado laboral si hay experiencia
@@ -1099,9 +1074,10 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
 
   const cargarContenidoIngreso = async (doc) => {
     if (!doc?._ingresoLiviano || doc.DocumentoBase64) return doc;
-    const respuesta = await getDocumentacionIngreso(doc._idRegistroIngreso, {
-      incluir_contenido: true, id_documento: doc.IdDocumento,
-    });
+    const opciones = { incluir_contenido: true, id_documento: doc.IdDocumento };
+    const respuesta = doc._idVinculacionIngreso
+      ? await getDocumentacionIngresoPorVinculacion(doc._idRegistroIngreso, doc._idVinculacionIngreso, opciones)
+      : await getDocumentacionIngreso(doc._idRegistroIngreso, opciones);
     const completo = respuesta?.data?.find(d => String(d.IdDocumento) === String(doc.IdDocumento));
     if (!completo?.DocumentoBase64) throw new Error('El documento ya no está disponible. Vuelva a abrir el detalle.');
     return { ...doc, ...completo };
@@ -2603,6 +2579,33 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
     }
   };
 
+  if ((loadingAspiranteDetalle || errorCargaDetalle) && vistaPreviaDetalle?.id === aspirante?.id) {
+    const persona = vistaPreviaDetalle.persona;
+    const campos = [
+      ['Nombres', persona.Nombres], ['Apellidos', persona.Apellidos],
+      ['Número de identificación', persona.NumeroIdentificacion], ['Fecha de nacimiento', persona.FechaNacimiento],
+      ['Correo electrónico', persona.Email], ['Teléfono', persona.Celular],
+      ['Lugar de expedición', persona.LugarExpedicion], ['Fecha de expedición', persona.FechaExpedicion],
+      ['Dirección', persona.datos_adicionales?.[0]?.Direccion], ['EPS', persona.tipo_eps?.Descripcion],
+    ];
+    return (
+      <Dialog open={isOpen} onOpenChange={onClose}>
+        <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader><DialogTitle>Detalle del Candidato</DialogTitle>
+            <DialogDescription>{errorCargaDetalle ? 'No se completó la carga. Cierre y vuelva a abrir el detalle.' : 'Datos personales disponibles. Cargando información complementaria; la edición se habilitará al finalizar.'}</DialogDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {campos.map(([label, valor]) => <div key={label}><Label>{label}</Label><Input readOnly value={valor ?? ''} /></div>)}
+          </div>
+          {errorCargaDetalle && <p role="alert" className="text-red-700">{errorCargaDetalle}</p>}
+          <DialogFooter><Button type="button" variant="outline" onClick={onClose}>Cerrar</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+  if (errorCargaDetalle) {
+    return <Dialog open={isOpen} onOpenChange={onClose}><DialogContent><DialogHeader><DialogTitle>No se pudo cargar el detalle</DialogTitle><DialogDescription>{errorCargaDetalle}</DialogDescription></DialogHeader><Button onClick={onClose}>Cerrar</Button></DialogContent></Dialog>;
+  }
   if (loadingAspiranteDetalle) {
     return (
       <Dialog open={isOpen} onOpenChange={onClose}>
