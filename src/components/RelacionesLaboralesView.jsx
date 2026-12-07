@@ -1210,6 +1210,7 @@ const [mensajeEntrevista, setMensajeEntrevista] = useState({
  useEffect(() => {
    if (step === "retiros_inicio") {
      cargarBandejaRetirosRRLL();
+     cargarRetirosDevueltosNomina();
    }
  }, [step]);
 
@@ -3915,6 +3916,101 @@ if (step === "agenda_general_rrll") {
     return (
       <div className="w-full min-w-0 px-0 py-3 sm:p-4 md:p-6 xl:w-[calc(100%+12rem)] xl:-ml-24">
         <div className="min-w-0 w-full rounded-2xl border-t-4 border-emerald-600 bg-white p-3 shadow-xl sm:p-5 md:p-8">
+          <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">
+            <button type="button" onClick={() => setStep("retiros")} className="text-left bg-white rounded-xl border border-emerald-200 p-5 hover:border-emerald-400 hover:shadow-sm transition">
+              <p className="font-bold text-emerald-700">Retiros</p>
+              <p className="mt-1 text-xs text-gray-500">Gestión de retiros y documentación.</p>
+            </button>
+            <button type="button" onClick={() => navigate("/indicadores-rrll")} className="text-left bg-white rounded-xl border border-emerald-200 p-5 hover:border-emerald-400 hover:shadow-sm transition">
+              <p className="font-bold text-emerald-700">Indicadores de Retiros</p>
+              <p className="mt-1 text-xs text-gray-500">Consulta y seguimiento de los indicadores del proceso de retiro.</p>
+            </button>
+          </div>
+            {/* ========================================================= */}
+            {/* EXCEL DE RETIROS */}
+            {/* ========================================================= */}
+
+            <div className="mt-6 rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm">
+              <div className="mb-4">
+                <h3 className="text-base font-bold text-emerald-700">
+                  Excel de Retiros
+                </h3>
+
+                <p className="mt-1 text-xs text-gray-500">
+                  Descarga el reporte de retiros dentro del rango de fechas
+                  seleccionado.
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-4 md:flex-row md:items-end">
+                <div className="w-full md:w-auto">
+                  <Label className="text-sm font-medium text-gray-700">
+                    Fecha inicio:
+                  </Label>
+
+                  <Input
+                    type="date"
+                    value={fechaInicioExcel}
+                    onChange={(e) =>
+                      setFechaInicioExcel(e.target.value)
+                    }
+                    className="mt-2 h-12 w-full bg-white md:w-[190px]"
+                  />
+                </div>
+
+                <div className="w-full md:w-auto">
+                  <Label className="text-sm font-medium text-gray-700">
+                    Fecha fin:
+                  </Label>
+
+                  <Input
+                    type="date"
+                    value={fechaFinExcel}
+                    onChange={(e) =>
+                      setFechaFinExcel(e.target.value)
+                    }
+                    className="mt-2 h-12 w-full bg-white md:w-[190px]"
+                  />
+                </div>
+
+                <div className="w-full md:w-auto">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={handleDescargarExcel}
+                    className="h-12 w-full border-emerald-500 text-emerald-700 hover:bg-emerald-50 md:w-[220px]"
+                  >
+                    Descargar Excel
+                  </Button>
+                </div>
+              </div>
+            </div>
+          <section className="my-6 overflow-hidden rounded-2xl border border-amber-200 bg-white shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-amber-50 px-5 py-4">
+              <div>
+                <h3 className="font-bold text-gray-900">Devueltos por Nómina ({loadingDevueltosNomina ? "..." : retirosDevueltosNomina.length})</h3>
+                <p className="text-xs text-gray-600">Procesos que requieren corrección por parte de Relaciones Laborales.</p>
+              </div>
+              <Button type="button" variant="outline" onClick={cargarRetirosDevueltosNomina} disabled={loadingDevueltosNomina}>{loadingDevueltosNomina ? "Actualizando..." : "Actualizar"}</Button>
+            </div>
+            {errorDevueltosNomina && <p className="p-4 text-sm text-red-700">{errorDevueltosNomina}</p>}
+            {loadingDevueltosNomina ? <p className="p-4 text-sm text-gray-500">Consultando devoluciones de Nómina...</p> : (
+              <div className="divide-y divide-gray-100">
+                {retirosDevueltosNomina.map((retiro) => (
+                  <div key={retiro.IdRetiroLaboral} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                    <div className="min-w-0 flex-1 break-words text-sm">
+                      <p className="font-semibold">{retiro.NombreCompleto || `${retiro.Nombres || ""} ${retiro.Apellidos || ""}`.trim() || "Sin información"}</p>
+                      <p>Identificación: {retiro.NumeroIdentificacion || "Sin información"}</p>
+                      <p>Fecha devolución: {formatearFechaBandeja(retiro.FechaDevolucionNomina || retiro.FechaObservacionNomina)}</p>
+                      <p className="whitespace-pre-wrap">Motivo: {retiro.MotivoDevolucion || retiro.ObservacionNomina || "Sin motivo registrado"}</p>
+                    </div>
+                    <Button type="button" size="sm" disabled={loadingBuscar} onClick={() => gestionarRetiroDevuelto(retiro)}>Gestionar</Button>
+                  </div>
+                ))}
+                {!retirosDevueltosNomina.length && !errorDevueltosNomina && <p className="p-5 text-center text-sm text-gray-500">No hay retiros devueltos por Nómina pendientes de gestión.</p>}
+              </div>
+            )}
+          </section>
           <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
             <div>
               <h2 className="text-xl font-bold text-gray-800 sm:text-2xl">Retiros recibidos</h2>
@@ -5766,7 +5862,7 @@ if (step === "retiros_docs") {
           <Button
             variant="outline"
             className="border-gray-200"
-            onClick={() => setStep("inicio")}
+            onClick={() => setStep("retiros_inicio")}
           >
             Volver
           </Button>
