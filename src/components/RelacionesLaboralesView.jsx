@@ -825,6 +825,7 @@ export default function RelacionesLaboralesView() {
     abiertos_operaciones: [],
     cerrados_operaciones: [],
   });
+  const [consultaHistorica, setConsultaHistorica] = useState(null);
   const [tabBandejaRetirosRRLL, setTabBandejaRetirosRRLL] = useState("ABIERTOS_OPERACIONES");
   const [busquedaBandejaRetirosRRLL, setBusquedaBandejaRetirosRRLL] = useState("");
   const [paginaBandejaRetirosRRLL, setPaginaBandejaRetirosRRLL] = useState(1);
@@ -1081,7 +1082,33 @@ const [mensajeEntrevista, setMensajeEntrevista] = useState({
    }
  };
 
+ const verRetiroHistorico = async (retiro) => {
+   const id = retiro?.IdRetiroLaboral;
+   if (!id) return;
+   setConsultaHistorica({ retiro, loading: true });
+   try {
+     const [detalle, adjuntos, entrevista] = await Promise.all([
+       consultarDetalleRetiroBackend(id),
+       listarAdjuntosRetiroBackend(id),
+       consultarEntrevistaRetiroBackend(id).catch(() => ({ error: true })),
+     ]);
+     if (!detalle?.success || String(detalle?.data?.IdRetiroLaboral) !== String(id)) {
+       throw new Error("No se pudo verificar el retiro seleccionado.");
+     }
+     setConsultaHistorica(prev => prev?.retiro?.IdRetiroLaboral === id ? {
+       retiro, detalle: detalle.data, adjuntos: Array.isArray(adjuntos) ? adjuntos : [], entrevista, loading: false,
+     } : prev);
+   } catch (error) {
+     setConsultaHistorica(prev => prev?.retiro?.IdRetiroLaboral === id ? { retiro, error: error.message, loading: false } : prev);
+   }
+ };
+
  const abrirRetiroDesdeBandejaRRLL = async (retiro) => {
+   if (String(retiro?.EstadoCasoRRLL || "").trim().toUpperCase() !== "ABIERTO") {
+     setErrorBandejaRetirosRRLL("Este retiro no está pendiente de gestión en Relaciones Laborales.");
+     return;
+   }
+
    const numeroDocumento = String(retiro?.NumeroIdentificacion || "").trim();
 
    if (!numeroDocumento) {
@@ -3849,11 +3876,18 @@ if (step === "agenda_general_rrll") {
   // --------------------------
   if (step === "retiros_inicio") {
     const abiertosOperaciones = bandejaRetirosRRLL.abiertos_operaciones || [];
-    const cerradosOperaciones = bandejaRetirosRRLL.cerrados_operaciones || [];
-    const retirosBase =
-      tabBandejaRetirosRRLL === "ABIERTOS_OPERACIONES"
-        ? abiertosOperaciones
-        : cerradosOperaciones;
+    const recibidosOperaciones = bandejaRetirosRRLL.cerrados_operaciones || [];
+    const estadoBandeja = (retiro) => String(retiro?.EstadoCasoRRLL || "").trim().toUpperCase();
+    const cerradosOperaciones = recibidosOperaciones.filter((retiro) => estadoBandeja(retiro) === "ABIERTO");
+    const enviadosNomina = recibidosOperaciones.filter((retiro) => ["ENVIADO_NOMINA", "CERRADO"].includes(estadoBandeja(retiro)));
+    // Los DEVUELTO_NOMINA conservan su bandeja independiente existente.
+    const tabsRetiros = [
+      { id: "ABIERTOS_OPERACIONES", label: "Abiertos en Operaciones", rows: abiertosOperaciones, mensaje: "Estos trabajadores todavía están siendo gestionados por Operaciones. La información es únicamente de consulta para Relaciones Laborales.", vacio: "No hay retiros abiertos actualmente en Operaciones.", accion: "En Operaciones · Solo consulta" },
+      { id: "CERRADOS_OPERACIONES", label: "Cerrados por Operaciones", rows: cerradosOperaciones, mensaje: "Estos procesos fueron recibidos por Relaciones Laborales y están pendientes de gestión. Selecciona Gestionar para continuar el retiro.", vacio: "No hay retiros pendientes de gestión en RRLL.", accion: "Gestionar" },
+      { id: "ENVIADOS_NOMINA", label: "Enviados a Nómina", rows: enviadosNomina, mensaje: "Histórico de retiros enviados a Nómina, pendientes y finalizados. Información de solo consulta.", vacio: "No hay retiros enviados a Nómina.", accion: "Ver" },
+    ];
+    const tabActual = tabsRetiros.find((tab) => tab.id === tabBandejaRetirosRRLL) || tabsRetiros[0];
+    const retirosBase = tabActual.rows;
 
     const terminoBusquedaBandeja = String(busquedaBandejaRetirosRRLL || "")
       .trim()
@@ -3915,6 +3949,51 @@ if (step === "agenda_general_rrll") {
 
     return (
       <div className="w-full min-w-0 px-0 py-3 sm:p-4 md:p-6 xl:w-[calc(100%+12rem)] xl:-ml-24">
+        {consultaHistorica && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Consulta histórica del retiro">
+            <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-xl font-bold">Detalle del retiro · Solo consulta</h2>
+                <Button type="button" variant="outline" onClick={() => setConsultaHistorica(null)}>Cerrar</Button>
+              </div>
+              <p className="mt-3 font-semibold">{consultaHistorica.retiro.NombreCompleto} · {consultaHistorica.retiro.NumeroIdentificacion}</p>
+              {consultaHistorica.loading && <p className="mt-4">Consultando retiro...</p>}
+              {consultaHistorica.error && <p className="mt-4 text-red-700">{consultaHistorica.error}</p>}
+              {consultaHistorica.detalle && (
+                <>
+                  <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+                    {[
+                      ["Proceso", consultaHistorica.detalle.IdRetiroLaboral],
+                      ["Empresa", consultaHistorica.detalle.NombreEmpresa],
+                      ["Cliente", consultaHistorica.detalle.NombreCliente],
+                      ["Motivo", consultaHistorica.detalle.NombreMotivoRetiro],
+                      ["Estado", consultaHistorica.detalle.EstadoCasoRRLL === "CERRADO" ? "Finalizado" : consultaHistorica.detalle.EstadoCasoRRLL],
+                      ["Fecha retiro", toDateInput(consultaHistorica.detalle.FechaRetiro)],
+                      ["Envío desde Operaciones a RRLL", formatearFechaBandeja(consultaHistorica.retiro.FechaEnvioOperaciones)],
+                      ["Fecha registrada en Nómina", formatearFechaBandeja(consultaHistorica.detalle.FechaEnvioNomina)],
+                      ["Fecha cierre", formatearFechaBandeja(consultaHistorica.detalle.FechaCierre)],
+                      ["Observación general", consultaHistorica.detalle.ObservacionGeneral],
+                      ["Observación retiro", consultaHistorica.detalle.ObservacionRetiro],
+                      ["Observación Nómina", consultaHistorica.detalle.ObservacionNomina],
+                    ].map(([label, value]) => <div key={label} className="rounded-lg bg-gray-50 p-3 break-words"><dt className="font-semibold">{label}</dt><dd>{value ?? "Sin información"}</dd></div>)}
+                  </dl>
+                  <h3 className="mt-5 font-bold">Entrevista de retiro</h3>
+                  {consultaHistorica.entrevista?.error ? <p className="text-sm text-red-700">No se pudo consultar la entrevista.</p> : consultaHistorica.entrevista?.data ? (
+                    <Button type="button" variant="outline" onClick={() => descargarPdfEntrevistaRetiro(consultaHistorica.retiro.IdRetiroLaboral).catch(error => window.alert(error.message))}>Descargar entrevista</Button>
+                  ) : <p className="text-sm text-gray-500">Sin entrevista registrada.</p>}
+                  <h3 className="mt-5 font-bold">Documentos adjuntos</h3>
+                  {!consultaHistorica.adjuntos.length && <p className="text-sm text-gray-500">Sin adjuntos.</p>}
+                  {consultaHistorica.adjuntos.map(file => (
+                    <div key={file.IdRetiroLaboralAdjunto} className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
+                      <span className="break-all">{file.NombreArchivoOriginal || file.NombreArchivo || "Documento"}</span>
+                      <Button type="button" variant="outline" size="sm" onClick={() => downloadBackendAdjunto(API_BASE, file).catch(error => window.alert(error.message))}>Descargar</Button>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          </div>
+        )}
         <div className="min-w-0 w-full rounded-2xl border-t-4 border-emerald-600 bg-white p-3 shadow-xl sm:p-5 md:p-8">
           <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">
             <button type="button" onClick={() => setStep("retiros")} className="text-left bg-white rounded-xl border border-emerald-200 p-5 hover:border-emerald-400 hover:shadow-sm transition">
@@ -4032,47 +4111,33 @@ if (step === "agenda_general_rrll") {
 
           <div className="mt-6 border-b border-gray-200">
             <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:gap-8">
-              <button
-                type="button"
-                onClick={() => {
-                  setTabBandejaRetirosRRLL("ABIERTOS_OPERACIONES");
-                  setPaginaBandejaRetirosRRLL(1);
-                }}
-                className={`border-b-2 px-1 pb-3 text-sm font-semibold transition ${
-                  tabBandejaRetirosRRLL === "ABIERTOS_OPERACIONES"
-                    ? "border-emerald-600 text-emerald-700"
-                    : "border-transparent text-gray-500 hover:text-gray-700"
-                }`}
-              >
-                Abiertos en Operaciones ({abiertosOperaciones.length})
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setTabBandejaRetirosRRLL("CERRADOS_OPERACIONES");
-                  setPaginaBandejaRetirosRRLL(1);
-                }}
-                className={`border-b-2 px-1 pb-3 text-sm font-semibold transition ${
-                  tabBandejaRetirosRRLL === "CERRADOS_OPERACIONES"
-                    ? "border-emerald-600 text-emerald-700"
-                    : "border-transparent text-gray-500 hover:text-gray-700"
-                }`}
-              >
-                Cerrados ({cerradosOperaciones.length})
-              </button>
+              {tabsRetiros.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setTabBandejaRetirosRRLL(tab.id);
+                    setPaginaBandejaRetirosRRLL(1);
+                  }}
+                  className={`border-b-2 px-1 pb-3 text-sm font-semibold transition ${
+                    tabBandejaRetirosRRLL === tab.id
+                      ? "border-emerald-600 text-emerald-700"
+                      : "border-transparent text-gray-500 hover:text-gray-700"
+                  }`}
+                >
+                  {tab.label} ({tab.rows.length})
+                </button>
+              ))}
             </div>
           </div>
 
-          {tabBandejaRetirosRRLL === "ABIERTOS_OPERACIONES" ? (
-            <div className="mt-5 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
-              Estos trabajadores todavía están siendo gestionados por Operaciones. La información es únicamente de consulta para Relaciones Laborales.
-            </div>
-          ) : (
-            <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-              Estos procesos ya fueron cerrados por Operaciones y enviados a Relaciones Laborales. Selecciona Ver para continuar la gestión del retiro.
-            </div>
-          )}
+          <div className={`mt-5 rounded-xl border px-4 py-3 text-sm ${
+            tabBandejaRetirosRRLL === "CERRADOS_OPERACIONES"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-blue-200 bg-blue-50 text-blue-800"
+          }`}>
+            {tabActual.mensaje}
+          </div>
 
           {errorBandejaRetirosRRLL && (
             <div className="mt-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -4127,9 +4192,14 @@ if (step === "agenda_general_rrll") {
                   </div>
                   {tabBandejaRetirosRRLL === "CERRADOS_OPERACIONES" ? (
                     <Button type="button" size="sm" onClick={() => abrirRetiroDesdeBandejaRRLL(retiro)}
-                      disabled={loadingBuscar} className="mt-3 w-full bg-emerald-600 text-white hover:bg-emerald-700">Ver retiro</Button>
+                      disabled={loadingBuscar} className="mt-3 w-full bg-emerald-600 text-white hover:bg-emerald-700">Gestionar</Button>
+                  ) : tabActual.id === "ENVIADOS_NOMINA" ? (
+                    <div className="mt-3 space-y-2">
+                      <p className="text-xs font-semibold">{estadoBandeja(retiro) === "CERRADO" ? "Finalizado" : "Pendiente en Nómina"}</p>
+                      <Button type="button" variant="outline" className="w-full" onClick={() => verRetiroHistorico(retiro)}>Ver</Button>
+                    </div>
                   ) : (
-                    <div className="mt-3 rounded-lg bg-gray-100 px-3 py-2 text-center text-xs font-semibold text-gray-600">En Operaciones · Solo consulta</div>
+                    <div className="mt-3 rounded-lg bg-gray-100 px-3 py-2 text-center text-xs font-semibold text-gray-600">{tabActual.accion}</div>
                   )}
                 </article>
               );
@@ -4138,9 +4208,7 @@ if (step === "agenda_general_rrll") {
               <p className="rounded-xl border bg-white p-5 text-center text-sm text-gray-500">
                 {terminoBusquedaBandeja
                   ? "No se encontraron retiros que coincidan con la búsqueda."
-                  : tabBandejaRetirosRRLL === "ABIERTOS_OPERACIONES"
-                    ? "No hay retiros abiertos actualmente en Operaciones."
-                    : "No hay retiros cerrados por Operaciones pendientes de gestión en RRLL."}
+                  : tabActual.vacio}
               </p>
             )}
           </div>
@@ -4250,11 +4318,16 @@ if (step === "agenda_general_rrll") {
                                 disabled={loadingBuscar}
                                 className="bg-emerald-600 text-white hover:bg-emerald-700"
                               >
-                                Ver
+                                Gestionar
                               </Button>
+                            ) : tabActual.id === "ENVIADOS_NOMINA" ? (
+                              <div className="flex flex-col items-center gap-2">
+                                <span className="text-xs font-semibold">{estadoBandeja(retiro) === "CERRADO" ? "Finalizado" : "Pendiente en Nómina"}</span>
+                                <Button type="button" size="sm" variant="outline" onClick={() => verRetiroHistorico(retiro)}>Ver</Button>
+                              </div>
                             ) : (
                               <span className="inline-flex rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-600">
-                                En Operaciones
+                                {tabActual.accion}
                               </span>
                             )}
                           </td>
@@ -4269,9 +4342,7 @@ if (step === "agenda_general_rrll") {
                         <td colSpan="8" className="px-5 py-12 text-center text-gray-500">
                           {terminoBusquedaBandeja
                             ? "No se encontraron retiros que coincidan con la búsqueda."
-                            : tabBandejaRetirosRRLL === "ABIERTOS_OPERACIONES"
-                              ? "No hay retiros abiertos actualmente en Operaciones."
-                              : "No hay retiros cerrados por Operaciones pendientes de gestión en RRLL."}
+                            : tabActual.vacio}
                         </td>
                       </tr>
                     )}

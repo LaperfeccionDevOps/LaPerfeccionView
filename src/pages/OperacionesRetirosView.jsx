@@ -1950,9 +1950,11 @@ const OperacionesRetirosView = () => {
   const limpiarGestionRetiro = () => {
     setTrabajadorSeleccionado(null);
     limpiarFormulario();
+    procesoContinuacionCargadoRef.current = false;
   };
 
   const handleBuscar = async () => {
+    if (location.state?.modo === "CONTINUAR_PROCESO") return;
     const criterio = searchTerm.trim();
 
     setMensaje("");
@@ -2495,6 +2497,14 @@ const OperacionesRetirosView = () => {
       bloquesPerfil.Responsabilidades = [];
     }
 
+    if ((retiroGuardado?.ModoContinuacion || location.state?.modo === "CONTINUAR_PROCESO") &&
+        (!retiroGuardado?.ModoContinuacion || !retiroGuardado?.IdRetiroLaboral ||
+         !retiroGuardado?.IdPazYSalvo || !retiroGuardado?.IdPazYSalvoDetalle)) {
+      setMensajeGestion("No se recuperaron los identificadores del retiro existente. No se creará otro retiro.");
+      setTipoMensajeGestion("error");
+      return;
+    }
+
     const esContinuacion = Boolean(
       retiroGuardado?.ModoContinuacion &&
         retiroGuardado?.IdRetiroLaboral &&
@@ -2960,6 +2970,7 @@ const OperacionesRetirosView = () => {
       setMensajeGestion("");
       setTipoMensajeGestion("info");
 
+      setFormularioAbierto(false);
       // Siempre recuperamos el proceso directamente del backend.
       // El objeto recibido desde "Procesos abiertos" puede ser un resumen
       // y no necesariamente contiene el estado más reciente del proceso.
@@ -2986,7 +2997,9 @@ const OperacionesRetirosView = () => {
       if (
         !proceso?.Retiro?.IdRetiroLaboral ||
         !proceso?.Trabajador?.IdRegistroPersonal ||
-        !proceso?.PazYSalvo?.IdPazYSalvo
+        !proceso?.PazYSalvo?.IdPazYSalvo ||
+        !proceso?.PazYSalvo?.IdPazYSalvoDetalle ||
+        String(proceso.Retiro.IdRetiroLaboral) !== String(idRetiroLaboral)
       ) {
         throw new Error(
           "El proceso pendiente no contiene la información necesaria para continuar."
@@ -3013,7 +3026,6 @@ const OperacionesRetirosView = () => {
       setSearchTerm(trabajadorBackend.NumeroIdentificacion || "");
       setSearchApplied(trabajadorBackend.NumeroIdentificacion || "");
       setBusquedaRealizada(true);
-      setFormularioAbierto(true);
 
       setFechaHoraApertura(
         pazYSalvo.FechaHoraInicioDiligenciamiento ||
@@ -3112,18 +3124,18 @@ const OperacionesRetirosView = () => {
             : "",
         descripcionMotivoRetiro:
           pazYSalvo.DescripcionMotivoRetiro || "",
-        locker: pazYSalvo.Locker || "NO APLICA",
-        llaves: pazYSalvo.Llaves || "NO APLICA",
+        locker: pazYSalvo.Locker || "",
+        llaves: pazYSalvo.Llaves || "",
         entregaHerramientas:
-          pazYSalvo.EntregaHerramientas || "NO APLICA",
+          pazYSalvo.EntregaHerramientas || "",
         tarjetaControlAcceso:
-          pazYSalvo.TarjetaControlAcceso || "NO APLICA",
+          pazYSalvo.TarjetaControlAcceso || "",
         entregaGuantes:
-          pazYSalvo.EntregaGuantes || "NO APLICA",
+          pazYSalvo.EntregaGuantes || "",
         entregaMonogafas:
-          pazYSalvo.EntregaMonogafas || "NO APLICA",
+          pazYSalvo.EntregaMonogafas || "",
         entregaPeto:
-          pazYSalvo.EntregaPeto || "NO APLICA",
+          pazYSalvo.EntregaPeto || "",
         observacionesEntrega:
           pazYSalvo.ObservacionesEntrega || "",
         aplicaDescuento:
@@ -3150,10 +3162,7 @@ const OperacionesRetirosView = () => {
           pazYSalvo.PendientePagoVacunas || "",
         usuariosClavesDispositivos:
           pazYSalvo.UsuariosClavesDispositivos || "",
-        // En modo continuación Operaciones ya está entrando a finalizar el proceso.
-        // Dejamos CERRADO preparado solo en la interfaz; la BD se actualiza
-        // únicamente cuando el usuario pulsa el botón de cierre.
-        estadoPazSalvo: "CERRADO",
+        estadoPazSalvo: String(pazYSalvo.EstadoPazYSalvo || "").trim().toUpperCase(),
       };
 
       setFormulario(formularioExistente);
@@ -3173,18 +3182,20 @@ const OperacionesRetirosView = () => {
       } catch (error) {
         // La advertencia queda visible junto a las validaciones; no ocultar el resto del proceso.
         console.error("No se pudieron recuperar las validaciones:", error);
+        throw error;
       }
 
       try {
         await consultarElementosPerfilGuardados(pazYSalvo.IdPazYSalvo);
       } catch (error) {
         console.error("No se pudieron recuperar los elementos del perfil:", error);
+        throw error;
       }
 
       try {
         await consultarRespuestasResponsabilidades(pazYSalvo.IdPazYSalvo);
       } catch (error) {
-        setMensajeResponsabilidades(error?.message || "No fue posible consultar las respuestas guardadas.");
+        throw error;
       }
 
       setRetiroGuardado({
@@ -3267,6 +3278,7 @@ const OperacionesRetirosView = () => {
           : `Estás continuando el retiro #${retiro.IdRetiroLaboral}. Se cargó el Paz y Salvo existente. Aún debes definir si requiere reemplazo.`
       );
       setTipoMensajeGestion("info");
+      setFormularioAbierto(true);
 
       window.setTimeout(() => {
         document
@@ -3283,6 +3295,9 @@ const OperacionesRetirosView = () => {
       );
 
       procesoContinuacionCargadoRef.current = false;
+      limpiarGestionRetiro();
+      setTrabajadores([]);
+      setBusquedaRealizada(false);
       setMensaje(
         error?.message ||
           "No fue posible cargar el proceso pendiente."
@@ -3631,6 +3646,7 @@ const OperacionesRetirosView = () => {
                 setSearchTerm(event.target.value)
               }
               onKeyDown={handleKeyDown}
+              disabled={location.state?.modo === "CONTINUAR_PROCESO"}
               placeholder="Buscar por nombre o número de identificación..."
               className="min-h-11 w-full min-w-0 bg-gray-50 pl-9"
             />
@@ -3640,7 +3656,7 @@ const OperacionesRetirosView = () => {
             type="button"
             variant="outline"
             onClick={handleBuscar}
-            disabled={loadingSearch}
+            disabled={loadingSearch || location.state?.modo === "CONTINUAR_PROCESO"}
             className="min-h-11 w-full rounded-xl border-emerald-300 font-semibold text-emerald-700 hover:bg-emerald-50 lg:w-auto"
           >
             <Search className="mr-2 h-4 w-4" />
@@ -3648,6 +3664,14 @@ const OperacionesRetirosView = () => {
             {loadingSearch ? "Buscando..." : "Buscar"}
           </Button>
         </div>
+
+        {location.state?.modo === "CONTINUAR_PROCESO" && !formularioAbierto && (
+          <div className="mt-4">
+            <Button type="button" variant="outline" disabled={loadingSearch} onClick={cargarProcesoPendienteExistente}>
+              {loadingSearch ? "Recuperando retiro existente..." : "Reintentar recuperar retiro"}
+            </Button>
+          </div>
+        )}
 
         {mensaje && (
           <div
@@ -3772,7 +3796,9 @@ const OperacionesRetirosView = () => {
                         </div>
                       </div>
 
-                      {trabajadorContratado ? (
+                      {location.state?.modo === "CONTINUAR_PROCESO" ? (
+                        <span className="text-sm font-semibold text-emerald-700">Continuación de retiro existente</span>
+                      ) : trabajadorContratado ? (
                         <Button
                           type="button"
                           onClick={() =>
@@ -4939,7 +4965,7 @@ const OperacionesRetirosView = () => {
                           type="button"
                           variant="outline"
                           onClick={() => enviarPazSalvo("ABIERTO")}
-                          disabled={enviandoPazSalvo || !rqGuardado}
+                          disabled={enviandoPazSalvo || String(retiroGuardado?.EstadoPazYSalvo || "").toUpperCase() !== "ABIERTO"}
                           className="min-h-12 rounded-xl border-blue-300 px-6 font-semibold text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-400"
                         >
                           {enviandoPazSalvo
