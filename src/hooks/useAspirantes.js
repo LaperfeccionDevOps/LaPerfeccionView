@@ -226,7 +226,8 @@ const getAccessToken = () => {
 /**
  * Hook principal
  */
-export const useAspirantes = ({ paginadoSeleccion = false, listadoContratacion = false } = {}) => {
+export const useAspirantes = ({ paginadoSeleccion = false, listadoContratacion = false, paginadoContratacion = false } = {}) => {
+  const paginado = paginadoSeleccion || paginadoContratacion;
   const [aspirantes, setAspirantes] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -238,10 +239,10 @@ export const useAspirantes = ({ paginadoSeleccion = false, listadoContratacion =
   const solicitud = useRef(0);
 
   // 🧠 Cargar listado desde la API /api/aspirantes (con filtros opcionales)
-  const loadAspirantes = useCallback(async (filters = paginadoSeleccion ? ultimaConsulta.current : {}) => {
+  const loadAspirantes = useCallback(async (filters = paginado ? ultimaConsulta.current : {}) => {
     let numero;
     let abort;
-    if (paginadoSeleccion) {
+    if (paginado) {
       ultimaConsulta.current = { ...filters };
       numero = ++solicitud.current;
       controlador.current?.abort();
@@ -254,8 +255,12 @@ export const useAspirantes = ({ paginadoSeleccion = false, listadoContratacion =
     try {
       const params = new URLSearchParams();
 
-      if (paginadoSeleccion) {
-        params.set('paginado_seleccion', 'true');
+      if (paginado) {
+        params.set(paginadoContratacion ? 'paginado_contratacion' : 'paginado_seleccion', 'true');
+        if (paginadoContratacion) {
+          if (filters.empresa) params.set('empresa_contratacion', filters.empresa);
+          if (filters.estado) params.set('estado_contratacion', filters.estado);
+        }
         params.set('limit', String(filters.limit ?? 10));
         params.set('offset', String(filters.offset ?? 0));
       }
@@ -295,10 +300,10 @@ export const useAspirantes = ({ paginadoSeleccion = false, listadoContratacion =
       }
 
       const data = await resp.json();
-      if (paginadoSeleccion) {
+      if (paginado) {
         if (abort.signal.aborted || numero !== solicitud.current) return;
         if (!Array.isArray(data?.items) || !Number.isInteger(data?.total) || data.total < 0) {
-          throw new Error('El backend no devuelve el listado paginado de Selección');
+          throw new Error('El backend no devuelve el listado paginado');
         }
         setAspirantes(data.items.map(mapApiAspiranteToFront));
         setTotal(data.total);
@@ -308,11 +313,11 @@ export const useAspirantes = ({ paginadoSeleccion = false, listadoContratacion =
       setAspirantes(mapped);
       setTotal(mapped.length);
     } catch (err) {
-      if (paginadoSeleccion && (abort.signal.aborted || numero !== solicitud.current)) return;
+      if (paginado && (abort.signal.aborted || numero !== solicitud.current)) return;
       console.error('[useAspirantes] Error cargando aspirantes desde API:', err);
       setError(err.message || 'Error cargando aspirantes');
 
-      if (paginadoSeleccion) {
+      if (paginado) {
         setAspirantes([]);
         setTotal(0);
         return;
@@ -325,22 +330,33 @@ export const useAspirantes = ({ paginadoSeleccion = false, listadoContratacion =
         setAspirantes([]);
       }
     } finally {
-      if (!paginadoSeleccion || numero === solicitud.current) {
+      if (!paginado || numero === solicitud.current) {
         setLoading(false);
       }
     }
-  }, [paginadoSeleccion, listadoContratacion]);
+  }, [paginado, listadoContratacion, paginadoContratacion]);
 
   useEffect(() => {
-    if (!paginadoSeleccion) loadAspirantes();
+    if (!paginado) loadAspirantes();
     // En Selección, la vista solicita la página y sus filtros.
     return () => {
-      if (paginadoSeleccion) {
+      if (paginado) {
         solicitud.current++;
         controlador.current?.abort();
       }
     };
-  }, [loadAspirantes, paginadoSeleccion]);
+  }, [loadAspirantes, paginado]);
+
+  const cargarListadoContratacionCompleto = async () => {
+    const token = getAccessToken();
+    const resp = await fetch(`${ASPIRANTES_ENDPOINT}?listado_contratacion=true`, {
+      headers: { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    });
+    if (!resp.ok) throw new Error(`Error al consultar listado (${resp.status})`);
+    const data = await resp.json();
+    if (!Array.isArray(data)) throw new Error('Listado de Contratación inválido');
+    return data.map(mapApiAspiranteToFront);
+  };
 
   const saveAspirantesInState = (newAspirantes) => {
     setAspirantes(newAspirantes);
@@ -460,6 +476,7 @@ export const useAspirantes = ({ paginadoSeleccion = false, listadoContratacion =
     loading,
     error,
     loadAspirantes,
+    cargarListadoContratacionCompleto,
     updateAspirante,
     addAspirante,
     updateObservacionesNucleoFamiliar,

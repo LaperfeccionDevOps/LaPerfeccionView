@@ -1365,9 +1365,13 @@ const ContratacionView = () => {
       );
     } else {
       // Fallback: usar aspirantes locales si no hay datos del servicio
-      const aspirantesToExport = (!filteredAspirantes || filteredAspirantes.length === 0)
-        ? aspirantes
-        : filteredAspirantes;
+      const listadoCompleto = await cargarListadoContratacionCompleto();
+      const filtrados = filtrarListadoCompleto(listadoCompleto.map(a => {
+        if (getEmpresaContratante(a).codigo) return a;
+        const empresa = empresasPorRQ[String(getIdRegistroPersonal(a))];
+        return empresa ? { ...a, ...empresa } : a;
+      }));
+      const aspirantesToExport = filtrados.length ? filtrados : listadoCompleto;
       dataRows = aspirantesToExport.map(a =>
         ['', ...columns.map(col => a[col] !== undefined ? a[col] : '')]
       );
@@ -1499,7 +1503,7 @@ const ContratacionView = () => {
         `plantilla_contratacion_${new Date().toISOString().slice(0,10)}.xlsx`);
       toast({ title: "📄 Reporte Sinergy", description: "Archivo Excel descargado correctamente." });
     };
-  const { aspirantes, updateAspirante, loadAspirantes } = useAspirantes({ listadoContratacion: true });
+  const { aspirantes, total, loading, error, updateAspirante, loadAspirantes, cargarListadoContratacionCompleto } = useAspirantes({ listadoContratacion: true, paginadoContratacion: true });
   const navigate = useNavigate();
 
   // QA: empresa de la RQ activa, solo para aspirantes sin empresa propia.
@@ -1558,7 +1562,6 @@ const ContratacionView = () => {
     const empresa = empresasPorRQ[String(getIdRegistroPersonal(a))];
     return empresa ? { ...a, ...empresa } : a;
   });
-  const [filteredAspirantes, setFilteredAspirantes] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [empresaFilter, setEmpresaFilter] = useState('todas');
   const [statusFilter, setStatusFilter] = useState('todos');
@@ -1579,7 +1582,6 @@ const ContratacionView = () => {
 
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage] = useState(10);
-  const [sortConfig, setSortConfig] = useState({ key: null, direction: 'ascending' });
 
   // El hook ya realiza la carga inicial; no repetir cuando el listado está vacío.
 
@@ -1596,8 +1598,8 @@ const ContratacionView = () => {
   setClienteMap({});
 }, []);
 
-  useEffect(() => {
-    let filtered = aspirantesConEmpresaRQ.filter((a) => {
+  const filtrarListadoCompleto = (lista) => {
+    let filtered = lista.filter((a) => {
       const estado = String(a?.estado ?? '').trim();
 
       return (
@@ -1631,9 +1633,22 @@ const ContratacionView = () => {
       );
     }
 
-    setFilteredAspirantes(filtered);
-    setCurrentPage(1);
-  }, [searchTerm, empresaFilter, statusFilter, aspirantes, empresasPorRQ]);
+    return filtered;
+  };
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      loadAspirantes({ limit: itemsPerPage, offset: (currentPage - 1) * itemsPerPage,
+        search: searchTerm, empresa: empresaFilter, estado: statusFilter });
+    }, searchTerm ? 300 : 0);
+    return () => clearTimeout(timer);
+  }, [searchTerm, empresaFilter, statusFilter, currentPage, itemsPerPage, loadAspirantes]);
+
+  useEffect(() => {
+    if (!loading && total > 0 && currentPage > Math.ceil(total / itemsPerPage)) {
+      setCurrentPage(Math.ceil(total / itemsPerPage));
+    }
+  }, [loading, total, currentPage, itemsPerPage]);
 
  // QA: mostrar en la carpeta la empresa real del ciclo, incluso después de contratar.
  // Solo lectura: no altera la vinculación ni los documentos.
@@ -1924,22 +1939,10 @@ const ContratacionView = () => {
     return new Intl.NumberFormat('es-CO').format(num);
   };
 
-  const sortedData = React.useMemo(() => {
-    let sortableItems = [...filteredAspirantes];
-    if (sortConfig.key !== null) {
-      sortableItems.sort((a, b) => {
-        if (a[sortConfig.key] < b[sortConfig.key]) return sortConfig.direction === 'ascending' ? -1 : 1;
-        if (a[sortConfig.key] > b[sortConfig.key]) return sortConfig.direction === 'ascending' ? 1 : -1;
-        return 0;
-      });
-    }
-    return sortableItems;
-  }, [filteredAspirantes, sortConfig]);
-
   const indexOfLastItem = currentPage * itemsPerPage;
   const indexOfFirstItem = indexOfLastItem - itemsPerPage;
-  const currentItems = sortedData.slice(indexOfFirstItem, indexOfLastItem);
-  const totalPages = Math.ceil(sortedData.length / itemsPerPage);
+  const currentItems = aspirantesConEmpresaRQ;
+  const totalPages = Math.ceil(total / itemsPerPage);
   const paginate = (pageNumber) => setCurrentPage(pageNumber);
 
  // ✅ Cargar asignación SOLO para visibles
@@ -2469,7 +2472,7 @@ const currentIdsKey = currentItems
                 <Input
                   placeholder="Buscar..."
                   value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
+                  onChange={(e) => { setCurrentPage(1); setSearchTerm(e.target.value); }}
                   className="pl-4 pr-10 w-full md:w-56 border-emerald-200 focus:border-emerald-500 rounded-xl"
                 />
                 <Button size="icon" variant="ghost" className="absolute right-0 hover:bg-transparent" onClick={() => { }}>
@@ -2478,7 +2481,7 @@ const currentIdsKey = currentItems
               </div>
 
               <div className="w-full sm:w-64 flex flex-col gap-2">
-                <Select value={empresaFilter} onValueChange={setEmpresaFilter}>
+                <Select value={empresaFilter} onValueChange={(value) => { setCurrentPage(1); setEmpresaFilter(value); }}>
                   <SelectTrigger className="border-emerald-200 focus:border-emerald-500 rounded-xl">
                     <Briefcase className="w-4 h-4 mr-2 text-emerald-600" />
                     <SelectValue placeholder="Filtrar por empresa" />
@@ -2493,7 +2496,7 @@ const currentIdsKey = currentItems
               </div>
 
               <div className="w-full sm:w-64 flex flex-col gap-2">
-                <Select value={statusFilter} onValueChange={setStatusFilter}>
+                <Select value={statusFilter} onValueChange={(value) => { setCurrentPage(1); setStatusFilter(value); }}>
                   <SelectTrigger className="border-emerald-200 focus:border-emerald-500 rounded-xl">
                     <Filter className="w-4 h-4 mr-2 text-emerald-600" />
                     <SelectValue placeholder="Filtrar por estado" />
@@ -2786,7 +2789,7 @@ const currentIdsKey = currentItems
                     })
                   ) : (
                     <tr>
-                      <td colSpan="9" className="px-6 py-8 text-center text-gray-500">No se encontraron resultados</td>
+                      <td colSpan="9" className="px-6 py-8 text-center text-gray-500">{loading ? 'Cargando trabajadores...' : error ? error : 'No se encontraron resultados'}</td>
                     </tr>
                   )}
                 </tbody>
@@ -2797,7 +2800,7 @@ const currentIdsKey = currentItems
           {totalPages > 1 && (
               <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4 py-4 border border-gray-200 rounded-xl bg-gray-50/50">
                 <div className="text-sm text-gray-500">
-                  Mostrando {indexOfFirstItem + 1}-{Math.min(indexOfLastItem, sortedData.length)} de {sortedData.length}
+                  Mostrando {indexOfFirstItem + 1}-{Math.min(indexOfLastItem, total)} de {total}
                 </div>
                 <div className="flex items-center gap-2">
                   <Button
