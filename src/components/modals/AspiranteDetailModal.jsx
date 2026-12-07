@@ -783,7 +783,16 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
              documentos = await getDocumentacionIngreso(aspirante.id);
            }
          } else {
-           documentos = await getDocumentacionIngreso(aspirante.id);
+           // Solo Selección: listado liviano; foto y firma conservan su contenido.
+           documentos = await getDocumentacionIngreso(aspirante.id, { incluir_contenido: false });
+           if (!Array.isArray(documentos?.data)) throw new Error('Respuesta documental inválida');
+           const idRegistro = aspirante.id;
+           documentos = { ...documentos, data: await Promise.all(documentos.data.map(async (doc) => {
+             if (doc.DocumentoBase64) return doc;
+             const liviano = { ...doc, _ingresoLiviano: true, _idRegistroIngreso: idRegistro };
+             if (![2, 42].includes(Number(doc.IdTipoDocumentacion))) return liviano;
+             return cargarContenidoIngreso(liviano);
+           })) };
          }
 
          let documentosSeguridadResp = null;
@@ -1088,12 +1097,22 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
       </span>
    );
 
+  const cargarContenidoIngreso = async (doc) => {
+    if (!doc?._ingresoLiviano || doc.DocumentoBase64) return doc;
+    const respuesta = await getDocumentacionIngreso(doc._idRegistroIngreso, {
+      incluir_contenido: true, id_documento: doc.IdDocumento,
+    });
+    const completo = respuesta?.data?.find(d => String(d.IdDocumento) === String(doc.IdDocumento));
+    if (!completo?.DocumentoBase64) throw new Error('El documento ya no está disponible. Vuelva a abrir el detalle.');
+    return { ...doc, ...completo };
+  };
+
   const tieneDocumentoAdjunto = (docId) => {
     if (!Array.isArray(formData?.documentos)) return false;
     return formData.documentos.some((d) => {
       if (!d) return false;
       const sameId = String(d.IdTipoDocumentacion) === String(docId);
-      const hasContent = !!(d.DocumentoBase64 || d.DocumentoCargado);
+      const hasContent = !!(d.DocumentoBase64 || d.DocumentoCargado || (d._ingresoLiviano && d.IdDocumento));
       return sameId && hasContent;
     });
   };
@@ -1148,7 +1167,13 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
       toast({ title: 'No hay documentos de ingreso para descargar', variant: 'destructive' });
       return;
     }
-    for (const doc of docsIngreso) {
+    for (const item of docsIngreso) {
+      let doc;
+      try { doc = await cargarContenidoIngreso(item); }
+      catch (error) {
+        toast({ title: 'No se pudo descargar el ZIP completo', description: error.message, variant: 'destructive' });
+        return;
+      }
       if (!doc.DocumentoBase64) continue;
       let ext = 'pdf';
       if (doc.Formato === 'image/png') ext = 'png';
@@ -3522,8 +3547,9 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
     }
   };
 
-  const descargarDocumento = (doc) => {
+  const descargarDocumento = async (doc) => {
     try {
+      doc = await cargarContenidoIngreso(doc);
       if (!doc?.DocumentoBase64) {
         console.error('No se recibió contenido para descargar el documento.');
         return;
@@ -3586,6 +3612,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
       setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
     } catch (error) {
       console.error('Error al descargar documento:', error);
+      toast({ title: 'No se pudo descargar el documento', description: error.message, variant: 'destructive' });
       alert('No fue posible descargar el documento.');
     }
   };

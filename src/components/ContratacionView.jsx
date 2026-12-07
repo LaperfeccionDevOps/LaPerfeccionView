@@ -1499,7 +1499,7 @@ const ContratacionView = () => {
         `plantilla_contratacion_${new Date().toISOString().slice(0,10)}.xlsx`);
       toast({ title: "📄 Reporte Sinergy", description: "Archivo Excel descargado correctamente." });
     };
-  const { aspirantes, updateAspirante, loadAspirantes } = useAspirantes();
+  const { aspirantes, updateAspirante, loadAspirantes } = useAspirantes({ listadoContratacion: true });
   const navigate = useNavigate();
 
   // QA: empresa de la RQ activa, solo para aspirantes sin empresa propia.
@@ -1581,9 +1581,7 @@ const ContratacionView = () => {
   const [itemsPerPage] = useState(10);
   const [sortConfig, setSortConfig] = useState({ key: null, direction: 'ascending' });
 
-  useEffect(() => {
-    if (aspirantes.length === 0) loadAspirantes();
-  }, [loadAspirantes, aspirantes.length]);
+  // El hook ya realiza la carga inicial; no repetir cuando el listado está vacío.
 
  useEffect(() => {
   setBancosOptions(BANCOS_FALLBACK);

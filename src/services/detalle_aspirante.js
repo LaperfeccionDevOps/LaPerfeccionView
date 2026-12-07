@@ -31,13 +31,14 @@ export async function getAspirantePorCiclos(id) {
   return response;
 }
 
-export async function getDocumentacionIngreso(id) {
+export async function getDocumentacionIngreso(id, opciones = {}) {
   const token = getToken();
   const url = getApiUrl(
     `documentos-ingreso/aspirante/${id}/categoria/6`
   );
 
   const response = await api.get(url, {
+    params: opciones,
     headers: {
       Authorization: `Bearer ${token}`,
     },

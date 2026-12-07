@@ -226,7 +226,7 @@ const getAccessToken = () => {
 /**
  * Hook principal
  */
-export const useAspirantes = ({ paginadoSeleccion = false } = {}) => {
+export const useAspirantes = ({ paginadoSeleccion = false, listadoContratacion = false } = {}) => {
   const [aspirantes, setAspirantes] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -259,6 +259,8 @@ export const useAspirantes = ({ paginadoSeleccion = false } = {}) => {
         params.set('limit', String(filters.limit ?? 10));
         params.set('offset', String(filters.offset ?? 0));
       }
+
+      if (listadoContratacion) params.set('listado_contratacion', 'true');
 
       if (filters.fechaDesde) params.append('fecha_desde', filters.fechaDesde);
       if (filters.fechaHasta) params.append('fecha_hasta', filters.fechaHasta);
@@ -327,7 +329,7 @@ export const useAspirantes = ({ paginadoSeleccion = false } = {}) => {
         setLoading(false);
       }
     }
-  }, [paginadoSeleccion]);
+  }, [paginadoSeleccion, listadoContratacion]);
 
   useEffect(() => {
     if (!paginadoSeleccion) loadAspirantes();
