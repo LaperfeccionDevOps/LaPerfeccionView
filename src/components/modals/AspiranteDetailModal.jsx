@@ -495,7 +495,7 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
   const esSuperAdmin = user?.role === 'Super Administrador';
   // Estado para loader al abrir modal
   const [loadingAspiranteDetalle, setLoadingAspiranteDetalle] = useState(false);
-  const [vistaPreviaDetalle, setVistaPreviaDetalle] = useState(null);
+  const [detalleListoId, setDetalleListoId] = useState(null);
   const [errorCargaDetalle, setErrorCargaDetalle] = useState(null);
   const [listaCargo, setListaCargo] = useState([]);
   const [concepto, setconcepto] = useState(null);
@@ -680,7 +680,9 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
     if (!aspirante?.id || !isOpen) return;
 
     let vigente = true;
-    setVistaPreviaDetalle(null);
+    setDetalleListoId(null);
+    setActiveTab('personal');
+    setFormData(initialFormData);
     setErrorCargaDetalle(null);
     setDetalleCiclos(null);
     setLoadingAspiranteDetalle(true);
@@ -692,7 +694,22 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
         if (!vigente) return;
         const persona = response?.data?.[0];
         if (!persona) throw new Error('No se encontraron los datos personales.');
-        setVistaPreviaDetalle({ id: aspirante.id, persona });
+        // Presentar los datos personales dentro del modal original, sin habilitar edición parcial.
+        setFormData(prev => ({ ...prev,
+          IdRegistroPersonal: persona.IdRegistroPersonal || aspirante.id,
+          IdTipoIdentificacion: persona.IdTipoIdentificacion ? String(persona.IdTipoIdentificacion) : '',
+          NumeroIdentificacion: persona.NumeroIdentificacion || '',
+          nombres: persona.Nombres || '', apellidos: persona.Apellidos || '',
+          email: persona.Email || '', telefono: persona.Celular || '',
+          fechaNacimiento: persona.FechaNacimiento || '', fechaExpedicion: persona.FechaExpedicion || '',
+          lugarExpedicion: persona.LugarExpedicion || '',
+          direccion: persona.datos_adicionales?.[0]?.Direccion || '',
+          IdLugarNacimiento: persona.IdLugarNacimiento || '',
+          IdTipoEps: persona.IdTipoEps || '',
+          eps: { idEps: persona.IdTipoEps ? String(persona.IdTipoEps) : '2' },
+          estatura: persona.AlturaMetros ?? '', peso: persona.PesoKilogramos ?? '',
+          IdGrupoSanguineo: persona.datos_adicionales?.[0]?.IdGrupoSanguineo || '',
+        }));
 
          // Consulta adicional por ciclos. Si falla, el modal conserva
          // exactamente el comportamiento legado.
@@ -787,6 +804,13 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
          const consultaSeguridad = esReintegroActual
            ? obtenerDocumentoSeguridadBase64PorVinculacion(aspirante.id, idVinculacionActual)
            : getDocumentosSeguridad(aspirante.id);
+          // Algunos servicios convierten el error HTTP en Error(message) sin response.
+          const ausenciaEsperada = (error, mensaje) => {
+            const status = error?.response?.status ?? error?.status ?? error?.statusCode;
+            if (Number(status) === 404) return true;
+            if (status != null) return false;
+            return mensaje.test(String(error?.message || error?.detail || error || ''));
+          };
          const [documentos, documentosSeguridadResp, responseEntrevista, responseMotivoCierre, asignacionCargoCliente] = await Promise.all([
            consultaIngreso.then(async respuesta => {
              if (!Array.isArray(respuesta?.data)) throw new Error('Respuesta documental inválida');
@@ -799,8 +823,8 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
            }),
            consultaSeguridad,
            entrevistaCandidatoService.listarPorRegistro(aspirante.id, idVinculacionActual),
-           getMotivoCierre(aspirante.id).catch(error => { if (error?.response?.status === 404) return null; throw error; }),
-           getAsignacionCargoCliente(aspirante.id).catch(error => { if (error?.response?.status === 404) return {}; throw error; }),
+           getMotivoCierre(aspirante.id).catch(error => { if (ausenciaEsperada(error, /no hay motivo de cierre|no existe motivo de cierre/i)) return null; throw error; }),
+           getAsignacionCargoCliente(aspirante.id).catch(error => { if (ausenciaEsperada(error, /no existe asignaci[oó]n.*cargo.*cliente.*salario/i)) return {}; throw error; }),
          ]);
          if (!vigente) return;
 
@@ -929,7 +953,7 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
             peso: fila?.PesoKilogramos ?? '',
 
             grupoSanguineo: gs,
-            IdGrupoSanguineo: fila?.datos_adicionales[0]?.IdGrupoSanguineo || '',
+            IdGrupoSanguineo: fila?.datos_adicionales?.[0]?.IdGrupoSanguineo || '',
             eps: { idEps: fila?.IdTipoEps ? String(fila.IdTipoEps) : '2' },
 
             arl: ds0?.Arl || (prev?.arl || ''),
@@ -1013,9 +1037,10 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
             }));
 
             setObservacionNucleoOriginal(obsNF || '');
+            setDetalleListoId(aspirante.id);
         }
          } catch (error) {
-         if (vigente) setErrorCargaDetalle(error?.message || 'No fue posible cargar el detalle completo.');
+         if (vigente) setErrorCargaDetalle('No fue posible completar la consulta. Cierre y vuelva a abrir el detalle.');
          console.error('Error al obtener detalle de aspirante:', error);
          } finally {
          if (vigente) {
@@ -2579,72 +2604,9 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
     }
   };
 
-  if ((loadingAspiranteDetalle || errorCargaDetalle) && vistaPreviaDetalle?.id === aspirante?.id) {
-    const persona = vistaPreviaDetalle.persona;
-    const campos = [
-      ['Nombres', persona.Nombres], ['Apellidos', persona.Apellidos],
-      ['Número de identificación', persona.NumeroIdentificacion], ['Fecha de nacimiento', persona.FechaNacimiento],
-      ['Correo electrónico', persona.Email], ['Teléfono', persona.Celular],
-      ['Lugar de expedición', persona.LugarExpedicion], ['Fecha de expedición', persona.FechaExpedicion],
-      ['Dirección', persona.datos_adicionales?.[0]?.Direccion], ['EPS', persona.tipo_eps?.Descripcion],
-    ];
-    return (
-      <Dialog open={isOpen} onOpenChange={onClose}>
-        <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>Detalle del Candidato</DialogTitle>
-            <DialogDescription>{errorCargaDetalle ? 'No se completó la carga. Cierre y vuelva a abrir el detalle.' : 'Datos personales disponibles. Cargando información complementaria; la edición se habilitará al finalizar.'}</DialogDescription>
-          </DialogHeader>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {campos.map(([label, valor]) => <div key={label}><Label>{label}</Label><Input readOnly value={valor ?? ''} /></div>)}
-          </div>
-          {errorCargaDetalle && <p role="alert" className="text-red-700">{errorCargaDetalle}</p>}
-          <DialogFooter><Button type="button" variant="outline" onClick={onClose}>Cerrar</Button></DialogFooter>
-        </DialogContent>
-      </Dialog>
-    );
-  }
-  if (errorCargaDetalle) {
-    return <Dialog open={isOpen} onOpenChange={onClose}><DialogContent><DialogHeader><DialogTitle>No se pudo cargar el detalle</DialogTitle><DialogDescription>{errorCargaDetalle}</DialogDescription></DialogHeader><Button onClick={onClose}>Cerrar</Button></DialogContent></Dialog>;
-  }
-  if (loadingAspiranteDetalle) {
-    return (
-      <Dialog open={isOpen} onOpenChange={onClose}>
-        <DialogContent className="max-w-md flex flex-col items-center justify-center min-h-[240px] text-center">
-          <div className="flex items-center justify-center w-16 h-16 rounded-full bg-emerald-100">
-            <svg
-              className="animate-spin h-10 w-10 text-emerald-600"
-              xmlns="http://www.w3.org/2000/svg"
-              fill="none"
-              viewBox="0 0 24 24"
-            >
-              <circle
-                className="opacity-25"
-                cx="12"
-                cy="12"
-                r="10"
-                stroke="currentColor"
-                strokeWidth="4"
-              />
-              <path
-                className="opacity-75"
-                fill="currentColor"
-                d="M4 12a8 8 0 018-8v8H4z"
-              />
-            </svg>
-          </div>
-
-          <div className="mt-6 flex flex-col gap-1">
-            <span className="text-lg font-semibold text-gray-800">
-              Procesando información
-            </span>
-            <span className="text-sm text-gray-500">
-              Cargando datos del aspirante, por favor espera…
-            </span>
-          </div>
-        </DialogContent>
-      </Dialog>
-    );
-  }
+  // El modal original permanece visible; bloquear acciones hasta completar la carga.
+  const detalleBloqueado = loadingAspiranteDetalle || Boolean(errorCargaDetalle) ||
+    String(detalleListoId) !== String(aspirante?.id);
 
   if (!formData) return null;
 
@@ -3785,14 +3747,19 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                   )}
                 </div>
                 <DialogDescription className="text-sm text-gray-500">
-                   Gestiona la información completa de {formData.nombres} {formData.apellidos}
+                   Gestiona la información completa de {String(formData.IdRegistroPersonal) === String(aspirante?.id) ? `${formData.nombres} ${formData.apellidos}` : ""}
                    {empresaContratanteActual?.NombreEmpresa ? ` · ${empresaContratanteActual.NombreEmpresa}` : ''}
                 </DialogDescription>
              </div>
           </div>
         </DialogHeader>
 
-        <div className="flex-1 min-h-0 min-w-0 overflow-hidden flex">
+        {detalleBloqueado && (
+          <div role="status" className="px-6 py-2 bg-gray-50 text-sm text-gray-600 border-b border-gray-200 shrink-0">
+            {errorCargaDetalle || 'Cargando información del candidato…'}
+          </div>
+        )}
+        <div className="flex-1 min-h-0 min-w-0 overflow-hidden flex" ref={node => { if (node) node.inert = detalleBloqueado; }} aria-busy={detalleBloqueado && !errorCargaDetalle}>
            <Tabs value={activeTab} onValueChange={setActiveTab} orientation="vertical" className={cn("flex-1 flex h-full min-h-0 min-w-0", esSuperAdmin && "max-md:flex-col")}>
               {/* Sidebar Navigation for Tabs */}
               <div className={cn("w-64 bg-white border-r border-gray-200 h-full overflow-y-auto shrink-0 py-2", esSuperAdmin && "max-md:w-full max-md:h-auto max-md:overflow-x-auto max-md:overflow-y-hidden max-md:border-r-0 max-md:border-b max-md:py-1")}>
@@ -3861,7 +3828,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                       background: #4b5563;
                     }
                   `}</style>
-                 <div className={cn("p-6 max-w-4xl mx-auto pb-20", esSuperAdmin && "max-md:w-full max-md:min-w-0 max-md:p-3 max-md:pb-20")}>
+                 <div style={String(formData.IdRegistroPersonal) !== String(aspirante?.id) ? { visibility: "hidden" } : undefined} className={cn("p-6 max-w-4xl mx-auto pb-20", esSuperAdmin && "max-md:w-full max-md:min-w-0 max-md:p-3 max-md:pb-20")}>
                     {/* 2. Datos Personales */}
                     <TabsContent value="personal" className="mt-0 space-y-6">
                         <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
