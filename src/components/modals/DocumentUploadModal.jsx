@@ -65,6 +65,14 @@ const DocumentUploadModal = ({
   soloLectura = false,
 }) => {
   const [documentos, setDocumentos] = useState([]);
+  const [procesandoPruebas, setProcesandoPruebas] = useState(false);
+  const contextoPruebas = useRef(null);
+  const clavePruebas = `${aspirante?.IdRegistroPersonal ?? aspirante?.idRegistroPersonal ?? aspirante?.id_registro_personal ?? aspirante?.id}:${idVinculacionLaboral}:${isOpen}:${tipoCarpeta}`;
+  useEffect(() => {
+    contextoPruebas.current = clavePruebas;
+    setProcesandoPruebas(false);
+    return () => { contextoPruebas.current = null; };
+  }, [clavePruebas]);
   const [loading, setLoading] = useState(false);
   const [generandoTratamientoDatos, setGenerandoTratamientoDatos] = useState(false);
   // Evita dos generaciones simultáneas al abrir la misma carpeta (React StrictMode).
@@ -1223,6 +1231,53 @@ const descargarDocumentoRetiro = async (doc) => {
     }
   };
 
+  // Tipo 21: flujo independiente, sin alterar los demás documentos.
+  const extensionesPruebas = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.gif,.webp,.bmp,.tif,.tiff,.txt,.csv,.odt,.ods,.odp';
+  const recargarPruebas = async (id, contexto) => {
+    const respuesta = await obtenerSeguridadParaCarpeta(id);
+    const pruebas = normalizarRespuestaDocumentos(respuesta)
+      .filter(d => Number(d.IdTipoDocumentacion) === 21)
+      .map(d => ({ ...d, OrigenCarpetaDigital: 'SEGURIDAD' }));
+    if (contextoPruebas.current === contexto) {
+      setDocumentos(prev => [...prev.filter(d => Number(d.IdTipoDocumentacion) !== 21 || d.OrigenCarpetaDigital !== 'SEGURIDAD'), ...pruebas]);
+    }
+  };
+  const cargarPruebasCarpeta = async (event) => {
+    const archivos = Array.from(event.target.files || []);
+    event.target.value = '';
+    if (soloLectura || esHistorico || procesandoPruebas || !archivos.length) return;
+    const contexto = contextoPruebas.current;
+    const id = obtenerIdRegistroPersonal();
+    setProcesandoPruebas(true);
+    let guardado = false;
+    try {
+      if (!id || archivos.some(f => !f.size || !extensionesPruebas.split(',').includes('.' + f.name.split('.').pop().toLowerCase()))) {
+        throw new Error('Seleccione archivos no vacíos de los formatos permitidos.');
+      }
+      const nuevos = await Promise.all(archivos.map(file => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('No se pudo leer ' + file.name));
+        reader.onload = () => resolve({ IdTipoDocumentacion: 21, Nombre: file.name,
+          DocumentoCargado: String(reader.result).split(',')[1], Formato: file.type || 'application/octet-stream' });
+        reader.readAsDataURL(file);
+      })));
+      if (contextoPruebas.current !== contexto) return;
+      const response = await RegistrarDocumentosSeguridad({ idRegistroPersonal: id,
+        ...(idVinculacionLaboral ? { idVinculacionLaboral: Number(idVinculacionLaboral) } : {}),
+        documentos_seguridad: nuevos });
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(typeof error.detail === 'string' ? error.detail : 'No fue posible guardar las pruebas.');
+      }
+      guardado = true;
+      await recargarPruebas(id, contexto);
+      toast({ title: 'Pruebas guardadas correctamente' });
+    } catch (error) {
+      toast({ title: guardado ? 'Pruebas guardadas; vuelva a abrir la carpeta' : 'Error al guardar pruebas', description: error.message, variant: 'destructive' });
+    } finally {
+      if (contextoPruebas.current === contexto) setProcesandoPruebas(false);
+    }
+  };
   const removeDocument = async (tipoId) => {
     if (soloLectura) return;
 
@@ -2682,6 +2737,32 @@ const renderCarpetaSaludOcupacional = () => (
                           String(d?.IdTipoDocumentacion) ===
                           String(req.id)
                       );
+
+                      if (Number(req.id) === 21) {
+                        const pruebas = documentosDelTipo.filter(d => d.OrigenCarpetaDigital === 'SEGURIDAD');
+                        const editable = !soloLectura && !esHistorico;
+                        return (
+                          <div key={req.id} className="border-2 border-orange-200 rounded-2xl p-6 bg-white shadow-lg w-full">
+                            <h4 className="font-bold text-orange-800 mb-3">{req.nombre || req.label}</h4>
+                            <p className="text-sm mb-3">{pruebas.length} documento(s)</p>
+                            {editable && <>
+                              <input type="file" multiple accept={extensionesPruebas} id={`pruebas-carpeta-${obtenerIdRegistroPersonal()}`} className="hidden" disabled={procesandoPruebas || loading} onChange={cargarPruebasCarpeta} />
+                              <label htmlFor={`pruebas-carpeta-${obtenerIdRegistroPersonal()}`} className="cursor-pointer flex justify-center items-center border rounded-xl p-2 text-orange-700"><Upload className="w-4 h-4 mr-2" />{procesandoPruebas ? 'Procesando...' : 'Adjuntar documentos'}</label>
+                            </>}
+                            <div className="space-y-2 mt-3 max-h-64 overflow-y-auto">
+                              {pruebas.map((doc, i) => (
+                                <div key={`${doc.IdDocumento}-${i}`} className="border rounded-lg p-2">
+                                  <p className="text-xs break-all">{doc.Nombre || doc.NombreArchivo}</p>
+                                  <div className="flex gap-1 mt-1">
+                                    {/\.(pdf|jpg|jpeg|png|gif|webp|bmp)$/i.test(doc.Nombre || doc.NombreArchivo || '') && /^(application\/pdf|image\/(jpeg|png|gif|webp|bmp))$/i.test(obtenerMimeDocumento(doc)) && <Button type="button" variant="ghost" size="sm" title="Ver" onClick={() => verDocumento(doc)}><Eye className="w-4 h-4 text-blue-700" /></Button>}
+                                    <Button type="button" variant="ghost" size="sm" title="Descargar" onClick={() => descargarDocumento(doc)}><Download className="w-4 h-4 text-emerald-700" /></Button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      }
 
                       const docMismoCicloYSeleccion =
                         idVinculacionLaboral

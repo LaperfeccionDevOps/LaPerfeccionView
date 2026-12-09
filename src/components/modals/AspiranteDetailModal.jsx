@@ -47,10 +47,12 @@ import { ALL_STATUS_OPTIONS } from '@/utils/statusUtils';
 import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
 import EntrevistaModal from '@/components/modals/EntrevistaModal';
+import AsignacionPerfilZona from './AsignacionPerfilZona';
 import entrevistaCandidatoService from "../../services/entrevistaCandidatoService";
 import {
   RegistrarDocumentosSeguridad,
   EliminarDocumentoSeguridadPorTipo,
+  EliminarPruebaConocimiento,
   obtenerDocumentoSeguridadBase64PorVinculacion,
 } from '../../services/documentosSeguridad';
 import { ValidarExperienciaLaboral, ObservacionesExperienciaLaboral, EliminarExperienciaLaboral, GenerarPdfConsolidadoReferencias } from '../../services/experiencia_laboral';
@@ -592,6 +594,16 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
   };
 
   const [formData, setFormData] = useState(initialFormData);
+  const [pruebasPendientes, setPruebasPendientes] = useState([]);
+  const [procesandoPruebas, setProcesandoPruebas] = useState(false);
+  const contextoPruebas = useRef(null);
+  useEffect(() => {
+    const contexto = {};
+    contextoPruebas.current = contexto;
+    setPruebasPendientes([]);
+    setProcesandoPruebas(false);
+    return () => { contextoPruebas.current = null; };
+  }, [isOpen, aspirante?.id]);
   const [adjuntandoReferencias, setAdjuntandoReferencias] = useState(false);
   const [adjuntandoTratamientoDatos, setAdjuntandoTratamientoDatos] = useState(false);
   const tratamientoDatosEnProceso = useRef(false);
@@ -2715,6 +2727,55 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
   }
 };
 
+   const extensionesPruebas = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.jpg,.jpeg,.png,.gif,.webp,.bmp,.tif,.tiff,.txt,.csv,.odt,.ods,.odp';
+   const cargarPruebas = async (event) => {
+      const archivos = Array.from(event.target.files || []);
+      event.target.value = '';
+      const contexto = contextoPruebas.current;
+      if (!archivos.length || procesandoPruebas) return;
+      setProcesandoPruebas(true);
+      try {
+         if (archivos.some(file => !file.size || !extensionesPruebas.split(',').includes('.' + file.name.split('.').pop().toLowerCase()))) {
+            throw new Error('Seleccione archivos no vacíos de los formatos permitidos.');
+         }
+         const nuevos = await Promise.all(archivos.map(file => new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onerror = () => reject(new Error('No se pudo leer ' + file.name));
+            reader.onload = () => resolve({ IdTipoDocumentacion: 21, Nombre: file.name,
+               DocumentoBase64: reader.result, Formato: file.type || 'application/octet-stream' });
+            reader.readAsDataURL(file);
+         })));
+         if (contextoPruebas.current === contexto) setPruebasPendientes(prev => [...prev, ...nuevos]);
+      } catch (error) {
+         toast({ title: 'No se pudieron adjuntar las pruebas', description: error.message, variant: 'destructive' });
+      } finally {
+         if (contextoPruebas.current === contexto) setProcesandoPruebas(false);
+      }
+   };
+
+   const eliminarPruebaGuardada = async (doc) => {
+      if (procesandoPruebas || !doc.IdDocumento || !window.confirm('¿Eliminar esta prueba de conocimiento?')) return;
+      const contexto = contextoPruebas.current;
+      const idRegistro = formData.IdRegistroPersonal || aspirante?.id;
+      const idCiclo = formData.IdVinculacionLaboral || detalleCiclos?.vinculacionActual?.IdVinculacionLaboral || null;
+      setProcesandoPruebas(true);
+      try {
+         const respuesta = await EliminarPruebaConocimiento(idRegistro, doc.IdDocumento, idCiclo);
+         if (!respuesta.ok) {
+            const error = await respuesta.json().catch(() => ({}));
+            throw new Error(typeof error.detail === 'string' ? error.detail : 'No fue posible eliminar la prueba.');
+         }
+         if (contextoPruebas.current === contexto) setFormData(prev => ({ ...prev,
+            documentosSeguridad: (prev.documentosSeguridad || []).filter(d => String(d.IdDocumento) !== String(doc.IdDocumento))
+         }));
+         toast({ title: 'Prueba eliminada correctamente' });
+      } catch (error) {
+         toast({ title: 'No se pudo eliminar la prueba', description: error.message, variant: 'destructive' });
+      } finally {
+         if (contextoPruebas.current === contexto) setProcesandoPruebas(false);
+      }
+   };
+
    // QA: guardar documentos de Selección y generar el 73 únicamente si falta.
    const handleEnviarDocumentosSeguridad = async (docsSeguridad) => {
       setLoadingAspiranteDetalle(true);
@@ -2728,7 +2789,8 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
 
          // No reenviar entradas vacías; no confundir una tarjeta con un archivo real.
          const docsSeguridadFinal = (Array.isArray(docsSeguridad) ? docsSeguridad : [])
-            .filter((doc) => Boolean(doc?.DocumentoBase64 || doc?.DocumentoCargado));
+            .filter((doc) => String(doc.IdTipoDocumentacion) !== '21' && Boolean(doc?.DocumentoBase64 || doc?.DocumentoCargado));
+         docsSeguridadFinal.push(...pruebasPendientes);
          const yaTieneTratamiento = Boolean(obtenerTratamientoDatosGuardado()) ||
             docsSeguridadFinal.some((doc) => String(doc.IdTipoDocumentacion) === '73');
          let errorTratamiento = null;
@@ -2780,6 +2842,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
             throw new Error(errorApi?.detail || `Error al guardar documentos de Selección (HTTP ${respuesta?.status || 'desconocido'}).`);
          }
 
+         setPruebasPendientes([]);
          const tratamientoGuardadoAhora = docsSeguridadFinal.find(
             (doc) => String(doc.IdTipoDocumentacion) === '73'
          );
@@ -3733,7 +3796,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
   return (
     <>
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className={cn("max-w-5xl h-[90vh] flex flex-col p-0 overflow-hidden bg-gray-50", esSuperAdmin && "max-md:!w-[calc(100vw-16px)] max-md:!max-w-none max-md:!h-[calc(100dvh-16px)] max-md:!max-h-none max-md:!p-0")}>
+      <DialogContent className={cn("w-[95vw] max-w-[1400px] h-[90vh] flex flex-col p-0 overflow-hidden bg-gray-50", esSuperAdmin && "max-md:!w-[calc(100vw-16px)] max-md:!max-w-none max-md:!h-[calc(100dvh-16px)] max-md:!max-h-none max-md:!p-0")}>
         <DialogHeader className={cn("px-6 py-4 bg-white border-b border-gray-200 shrink-0", esSuperAdmin && "max-md:px-4 max-md:py-3 max-md:pr-10")}>
           <div className="flex items-center justify-between">
              <div>
@@ -5652,6 +5715,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                                           type="button"
                                           variant="outline"
                                           className="bg-emerald-600 text-white hover:bg-emerald-700"
+                                          disabled={procesandoPruebas || loadingAspiranteDetalle}
                                           onClick={() => {
                                              // Filtrar documentos de seguridad cargados
                                              const docsSeguridad = Array.isArray(formData.documentos)
@@ -5666,6 +5730,30 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                                     <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2"><FileText className="w-5 h-5 text-emerald-600"/> Documentos de Seguridad {indicadorDocumentosSeleccion(pendientesSeguridadSeleccion)}</h3>
                                     <div className="w-full flex flex-wrap gap-6 justify-center">
                                        {documentosSeguridad.map((seguridadDoc) => {
+                                          if (Number(seguridadDoc.id) === 21) {
+                                             const guardadas = (formData.documentosSeguridad || []).filter(d => Number(d.IdTipoDocumentacion) === 21);
+                                             return (
+                                                <div key={21} className="border border-gray-200 rounded-xl p-5 bg-white shadow-sm w-full max-w-xs min-w-[220px] flex-1">
+                                                   <h4 className="font-semibold text-gray-800 mb-3 text-sm">Pruebas de conocimiento</h4>
+                                                   <p className="text-xs text-gray-600 mb-3">{guardadas.length} documento(s) guardado(s) · {pruebasPendientes.length} pendiente(s)</p>
+                                                   <input type="file" multiple accept={extensionesPruebas} id="file-pruebas-conocimiento" className="hidden" disabled={procesandoPruebas || loadingAspiranteDetalle} onChange={cargarPruebas} />
+                                                   <label htmlFor="file-pruebas-conocimiento" className="cursor-pointer flex justify-center px-3 py-2 border rounded-lg text-xs font-medium">Adjuntar documentos</label>
+                                                   <div className="space-y-2 mt-3 max-h-64 overflow-y-auto">
+                                                      {[...guardadas.map(doc => ({ doc, pendiente: false })), ...pruebasPendientes.map(doc => ({ doc, pendiente: true }))].map(({ doc, pendiente }, i) => (
+                                                         <div key={pendiente ? `pendiente-${i}` : `guardado-${doc.IdDocumento}-${i}`} className="border rounded-md p-2">
+                                                            <p className="text-xs break-all" title={doc.Nombre}>{doc.Nombre}</p>
+                                                            {pendiente && <p className="text-xs text-amber-700">Pendiente de guardar</p>}
+                                                            <div className="flex gap-1 mt-1">
+                                                               {/\.(pdf|jpg|jpeg|png|gif|webp|bmp)$/i.test(doc.Nombre || '') && /^(application\/pdf|image\/(jpeg|png|gif|webp|bmp))$/i.test(doc.Formato || '') && <Button type="button" variant="ghost" size="sm" title="Ver" onClick={() => handleVerDocumentoSeguridad(doc)}><Eye className="w-4 h-4" /></Button>}
+                                                               <Button type="button" variant="ghost" size="sm" title="Descargar" onClick={() => descargarDocumento(doc)}><Download className="w-4 h-4" /></Button>
+                                                               <Button type="button" variant="ghost" size="sm" title="Eliminar" disabled={procesandoPruebas || loadingAspiranteDetalle || (!pendiente && !doc.IdDocumento)} onClick={() => pendiente ? setPruebasPendientes(prev => prev.filter(d => d !== doc)) : eliminarPruebaGuardada(doc)}><Trash2 className="w-4 h-4 text-red-600" /></Button>
+                                                            </div>
+                                                         </div>
+                                                      ))}
+                                                   </div>
+                                                </div>
+                                             );
+                                          }
                                           const isTratamientoDatos = String(seguridadDoc.id) === '73';
                                           const foundDoc = Array.isArray(formData.documentosSeguridad)
                                           ? formData.documentosSeguridad.find(d => String(d.IdTipoDocumentacion) === String(seguridadDoc.id))
@@ -5988,6 +6076,14 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
 
 
                            {/* </details> */}
+
+                           {isOpen && (
+                              <AsignacionPerfilZona
+                                 key={aspirante?.IdRegistroPersonal ?? aspirante?.idRegistroPersonal ?? aspirante?.id}
+                                 idRegistroPersonal={aspirante?.IdRegistroPersonal ?? aspirante?.idRegistroPersonal ?? aspirante?.id}
+                                 puedeModificar={puedeModificarAsignacionDesdeSeleccion}
+                              />
+                           )}
 
                        <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
                          {/* 8. Entrevista */}

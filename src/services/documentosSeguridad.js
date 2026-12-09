@@ -81,3 +81,32 @@ export async function EliminarDocumentoSeguridadPorTipo(
 
   return response;
 }
+export async function EliminarPruebaConocimiento(
+  idRegistroPersonal,
+  idDocumento,
+  idVinculacionLaboral = null
+) {
+  const token = getToken();
+
+  let endpoint = `/documentos-seguridad/registro/${idRegistroPersonal}/pruebas/${idDocumento}`;
+
+  if (
+    idVinculacionLaboral !== null &&
+    idVinculacionLaboral !== undefined
+  ) {
+    endpoint += `?id_vinculacion_laboral=${encodeURIComponent(
+      idVinculacionLaboral
+    )}`;
+  }
+
+  const url = getApiUrl(endpoint);
+
+  const response = await fetch(url, {
+    method: 'DELETE',
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+
+  return response;
+}
