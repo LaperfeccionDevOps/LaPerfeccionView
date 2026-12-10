@@ -826,6 +826,7 @@ export default function RelacionesLaboralesView() {
     cerrados_operaciones: [],
   });
   const [consultaHistorica, setConsultaHistorica] = useState(null);
+  const [cancelacionConsulta, setCancelacionConsulta] = useState(null);
   const [tabBandejaRetirosRRLL, setTabBandejaRetirosRRLL] = useState("ABIERTOS_OPERACIONES");
   const [busquedaBandejaRetirosRRLL, setBusquedaBandejaRetirosRRLL] = useState("");
   const [paginaBandejaRetirosRRLL, setPaginaBandejaRetirosRRLL] = useState(1);
@@ -1067,6 +1068,7 @@ const [mensajeEntrevista, setMensajeEntrevista] = useState({
        abiertos_operaciones: Array.isArray(data?.data?.abiertos_operaciones)
          ? data.data.abiertos_operaciones
          : [],
+       cancelados: Array.isArray(data?.data?.cancelados) ? data.data.cancelados : [],
        cerrados_operaciones: Array.isArray(data?.data?.cerrados_operaciones)
          ? data.data.cerrados_operaciones
          : [],
@@ -3884,6 +3886,7 @@ if (step === "agenda_general_rrll") {
     const tabsRetiros = [
       { id: "ABIERTOS_OPERACIONES", label: "Abiertos en Operaciones", rows: abiertosOperaciones, mensaje: "Estos trabajadores todavía están siendo gestionados por Operaciones. La información es únicamente de consulta para Relaciones Laborales.", vacio: "No hay retiros abiertos actualmente en Operaciones.", accion: "En Operaciones · Solo consulta" },
       { id: "CERRADOS_OPERACIONES", label: "Cerrados por Operaciones", rows: cerradosOperaciones, mensaje: "Estos procesos fueron recibidos por Relaciones Laborales y están pendientes de gestión. Selecciona Gestionar para continuar el retiro.", vacio: "No hay retiros pendientes de gestión en RRLL.", accion: "Gestionar" },
+      { id: "CANCELADOS", label: "Cancelados por Operaciones", rows: bandejaRetirosRRLL.cancelados || [], mensaje: "Histórico de cancelaciones. Solo consulta.", vacio: "No hay retiros cancelados.", accion: "Ver" },
       { id: "ENVIADOS_NOMINA", label: "Enviados a Nómina", rows: enviadosNomina, mensaje: "Histórico de retiros enviados a Nómina, pendientes y finalizados. Información de solo consulta.", vacio: "No hay retiros enviados a Nómina.", accion: "Ver" },
     ];
     const tabActual = tabsRetiros.find((tab) => tab.id === tabBandejaRetirosRRLL) || tabsRetiros[0];
@@ -3940,6 +3943,7 @@ if (step === "agenda_general_rrll") {
           year: "numeric",
           hour: "numeric",
           minute: "2-digit",
+          second: "2-digit",
           hour12: true,
         });
       } catch (error) {
@@ -4177,6 +4181,7 @@ if (step === "agenda_general_rrll") {
                     <span className={`shrink-0 rounded-full border px-2 py-1 text-[11px] font-bold ${empresaRetiro.badgeClass}`}>{empresaRetiro.codigo}</span>
                   </div>
                   <p className="mt-1 text-xs text-gray-600">Identificación: <span className="font-semibold">{retiro?.NumeroIdentificacion || "Sin información"}</span></p>
+                  {tabActual.id === "CANCELADOS" && <p className="mt-2 font-semibold text-red-700">Retiro #{retiro.IdRetiroLaboral} · CANCELADO</p>}
                   {esDevueltoNomina && <p className="mt-2 text-xs font-semibold text-amber-700">Devuelto por Nómina</p>}
                   <div className="mt-3 space-y-2 border-t border-gray-100 pt-3 text-xs">
                     <p className="break-words"><span className="font-semibold text-gray-600">Empresa:</span> {empresaRetiro.nombre}</p>
@@ -4184,16 +4189,16 @@ if (step === "agenda_general_rrll") {
                     <p className="break-words"><span className="font-semibold text-gray-600">Motivo:</span> {retiro?.NombreMotivoRetiro || "Sin información"}</p>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-gray-600">Paz y Salvo:</span>
-                      <span className={`rounded-full px-2 py-1 font-semibold ${pazCerrado ? "bg-emerald-100 text-emerald-800" : "bg-blue-100 text-blue-800"}`}>{retiro?.EstadoPazYSalvo || "SIN ESTADO"}</span>
+                      <span className={`rounded-full px-2 py-1 font-semibold ${tabActual.id === "CANCELADOS" ? "bg-red-100 text-red-800" : pazCerrado ? "bg-emerald-100 text-emerald-800" : "bg-blue-100 text-blue-800"}`}>{retiro?.EstadoPazYSalvo || "SIN ESTADO"}</span>
                     </div>
-                    <p className="break-words"><span className="font-semibold text-gray-600">{tabBandejaRetirosRRLL === "ABIERTOS_OPERACIONES" ? "Fecha proceso:" : "Fecha envío Operaciones:"}</span>{" "}
-                      {formatearFechaBandeja(tabBandejaRetirosRRLL === "ABIERTOS_OPERACIONES" ? retiro?.FechaProceso : retiro?.FechaEnvioOperaciones)}
+                    <p className="break-words"><span className="font-semibold text-gray-600">{tabActual.id === "CANCELADOS" ? "Fecha cancelación:" : tabBandejaRetirosRRLL === "ABIERTOS_OPERACIONES" ? "Fecha proceso:" : "Fecha envío Operaciones:"}</span>{" "}
+                      {formatearFechaBandeja(tabActual.id === "CANCELADOS" ? retiro.FechaCancelacion : tabBandejaRetirosRRLL === "ABIERTOS_OPERACIONES" ? retiro?.FechaProceso : retiro?.FechaEnvioOperaciones)}
                     </p>
                   </div>
                   {tabBandejaRetirosRRLL === "CERRADOS_OPERACIONES" ? (
                     <Button type="button" size="sm" onClick={() => abrirRetiroDesdeBandejaRRLL(retiro)}
                       disabled={loadingBuscar} className="mt-3 w-full bg-emerald-600 text-white hover:bg-emerald-700">Gestionar</Button>
-                  ) : tabActual.id === "ENVIADOS_NOMINA" ? (
+                  ) : tabActual.id === "CANCELADOS" ? (<Button type="button" variant="outline" size="sm" onClick={() => setCancelacionConsulta(retiro)}>Ver</Button>) : tabActual.id === "ENVIADOS_NOMINA" ? (
                     <div className="mt-3 space-y-2">
                       <p className="text-xs font-semibold">{estadoBandeja(retiro) === "CERRADO" ? "Finalizado" : "Pendiente en Nómina"}</p>
                       <Button type="button" variant="outline" className="w-full" onClick={() => verRetiroHistorico(retiro)}>Ver</Button>
@@ -4225,7 +4230,7 @@ if (step === "agenda_general_rrll") {
                     <th className="px-5 py-3 text-left font-semibold">Motivo</th>
                     <th className="px-5 py-3 text-left font-semibold">Paz y Salvo</th>
                     <th className="px-5 py-3 text-left font-semibold">
-                      {tabBandejaRetirosRRLL === "ABIERTOS_OPERACIONES"
+                      {tabActual.id === "CANCELADOS" ? "Fecha cancelación" : tabBandejaRetirosRRLL === "ABIERTOS_OPERACIONES"
                         ? "Fecha proceso"
                         : "Fecha envío Operaciones"}
                     </th>
@@ -4279,6 +4284,7 @@ if (step === "agenda_general_rrll") {
                           </td>
                           <td className="px-5 py-4 font-semibold text-gray-900">
                             <div>{String(nombreCompleto).toUpperCase()}</div>
+                            {tabActual.id === "CANCELADOS" && <div className="text-xs font-semibold text-red-700">Retiro #{retiro.IdRetiroLaboral} · CANCELADO</div>}
                             {esDevueltoNomina && (
                               <span className="mt-1 inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
                                 Devuelto por Nómina
@@ -4294,7 +4300,7 @@ if (step === "agenda_general_rrll") {
                           <td className="px-5 py-4">
                             <span
                               className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
-                                String(retiro?.EstadoPazYSalvo || "").toUpperCase() === "CERRADO"
+                                tabActual.id === "CANCELADOS" ? "bg-red-100 text-red-800" : String(retiro?.EstadoPazYSalvo || "").toUpperCase() === "CERRADO"
                                   ? "bg-emerald-100 text-emerald-800"
                                   : "bg-blue-100 text-blue-800"
                               }`}
@@ -4304,7 +4310,7 @@ if (step === "agenda_general_rrll") {
                           </td>
                           <td className="px-5 py-4 whitespace-nowrap text-gray-700">
                             {formatearFechaBandeja(
-                              tabBandejaRetirosRRLL === "ABIERTOS_OPERACIONES"
+                              tabActual.id === "CANCELADOS" ? retiro.FechaCancelacion : tabBandejaRetirosRRLL === "ABIERTOS_OPERACIONES"
                                 ? retiro?.FechaProceso
                                 : retiro?.FechaEnvioOperaciones
                             )}
@@ -4320,7 +4326,7 @@ if (step === "agenda_general_rrll") {
                               >
                                 Gestionar
                               </Button>
-                            ) : tabActual.id === "ENVIADOS_NOMINA" ? (
+                            ) : tabActual.id === "CANCELADOS" ? (<Button type="button" variant="outline" size="sm" onClick={() => setCancelacionConsulta(retiro)}>Ver</Button>) : tabActual.id === "ENVIADOS_NOMINA" ? (
                               <div className="flex flex-col items-center gap-2">
                                 <span className="text-xs font-semibold">{estadoBandeja(retiro) === "CERRADO" ? "Finalizado" : "Pendiente en Nómina"}</span>
                                 <Button type="button" size="sm" variant="outline" onClick={() => verRetiroHistorico(retiro)}>Ver</Button>
@@ -4397,6 +4403,30 @@ if (step === "agenda_general_rrll") {
             </div>
           )}
 
+          {cancelacionConsulta && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setCancelacionConsulta(null)}>
+              <section role="dialog" aria-modal="true" aria-label="Detalle de cancelación" className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
+                <div className="flex justify-between items-center gap-3"><h2 className="text-xl font-bold">Detalle del retiro #{cancelacionConsulta.IdRetiroLaboral}</h2><Button autoFocus variant="outline" onClick={() => setCancelacionConsulta(null)}>Cerrar</Button></div>
+                <p className="mt-3 font-semibold text-red-700">CANCELADO · Solo consulta</p>
+                <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+                  <p><strong>Trabajador:</strong> {cancelacionConsulta.NombreCompleto || `${cancelacionConsulta.Nombres || ""} ${cancelacionConsulta.Apellidos || ""}`}</p>
+                  <p><strong>Identificación:</strong> {cancelacionConsulta.NumeroIdentificacion}</p>
+                  <p><strong>Empresa:</strong> {getEmpresaContratanteInfo(cancelacionConsulta).nombre}</p>
+                  <p><strong>Cliente:</strong> {cancelacionConsulta.NombreCliente || "Sin información"}</p>
+                  <p><strong>Motivo original:</strong> {cancelacionConsulta.NombreMotivoRetiro || "Sin información"}</p>
+                  <p><strong>Paz y salvo:</strong> {cancelacionConsulta.EstadoPazYSalvo || "Sin información"}</p>
+                  <p><strong>Fecha creación:</strong> {formatearFechaBandeja(cancelacionConsulta.FechaCreacion)}</p>
+                  <p><strong>Fecha cancelación:</strong> {formatearFechaBandeja(cancelacionConsulta.FechaCancelacion)}</p>
+                  <p><strong>Cancelado por:</strong> {cancelacionConsulta.NombreUsuarioCancelacion || cancelacionConsulta.UsuarioCancelacion || "Sin información"}</p>
+                  <p><strong>Usuario de acceso:</strong> {cancelacionConsulta.UsuarioCancelacion || "Sin información"}</p>
+                  <p><strong>RQ asociada:</strong> {cancelacionConsulta.IdRQOperaciones ? `#${cancelacionConsulta.IdRQOperaciones}` : "Sin RQ asociada"}</p>
+                  <p><strong>Consecutivo RQ:</strong> {cancelacionConsulta.ConsecutivoRQ ?? "Sin consecutivo"}</p>
+                  <p><strong>Envío a RRLL:</strong> {cancelacionConsulta.FechaEnvioOperaciones ? formatearFechaBandeja(cancelacionConsulta.FechaEnvioOperaciones) : "No enviado"}</p>
+                </div>
+                <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm"><strong>Motivo de cancelación</strong><p className="mt-2 whitespace-pre-wrap break-words">{cancelacionConsulta.MotivoCancelacion || "Sin información"}</p></div>
+              </section>
+            </div>
+          )}
           <div className="mt-5">
             <Button type="button" variant="outline" onClick={() => setStep("inicio")}>
               Volver al módulo

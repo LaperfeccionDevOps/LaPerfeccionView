@@ -10,6 +10,7 @@ const ESTADOS = [
   { id: "ABIERTO", label: "Abiertos" },
   { id: "EN_PROCESO", label: "En proceso" },
   { id: "CERRADO", label: "Cerrados" },
+  { id: "CANCELADO", label: "Canceladas por Operaciones" },
 ];
 
 const textoSeguro = (valor, fallback = "No registrado") => {
@@ -34,6 +35,18 @@ const formatearFechaHora = (valor) => {
   return new Intl.DateTimeFormat("es-CO", {
     dateStyle: "short",
     timeStyle: "short",
+  }).format(fecha);
+};
+
+const esCancelada = (rq) => [rq?.EstadoBandeja, rq?.EstadoRQ].some(
+  (estado) => String(estado || "").toUpperCase() === "CANCELADO"
+);
+const estadoBandeja = (rq) => esCancelada(rq) ? "CANCELADO" : String(rq.EstadoBandeja || "").toUpperCase();
+const formatearFechaAuditoria = (valor) => {
+  if (!valor) return "No registrada";
+  const fecha = new Date(valor);
+  return Number.isNaN(fecha.getTime()) ? textoSeguro(valor) : new Intl.DateTimeFormat("es-CO", {
+    dateStyle: "short", timeStyle: "medium", timeZone: "America/Bogota"
   }).format(fecha);
 };
 
@@ -189,9 +202,10 @@ const SeleccionRQView = () => {
 
   const resumen = useMemo(
     () => ({
-      ABIERTO: rqs.filter((rq) => rq.EstadoBandeja === "ABIERTO").length,
-      EN_PROCESO: rqs.filter((rq) => rq.EstadoBandeja === "EN_PROCESO").length,
-      CERRADO: rqs.filter((rq) => rq.EstadoBandeja === "CERRADO").length,
+      ABIERTO: rqs.filter((rq) => estadoBandeja(rq) === "ABIERTO").length,
+      EN_PROCESO: rqs.filter((rq) => estadoBandeja(rq) === "EN_PROCESO").length,
+      CERRADO: rqs.filter((rq) => estadoBandeja(rq) === "CERRADO").length,
+      CANCELADO: rqs.filter(esCancelada).length,
     }),
     [rqs]
   );
@@ -200,7 +214,7 @@ const SeleccionRQView = () => {
     const termino = normalizarBusqueda(busqueda);
 
     return rqs.filter((rq) => {
-      if (String(rq.EstadoBandeja || "").toUpperCase() !== pestanaActiva) {
+      if (estadoBandeja(rq) !== pestanaActiva) {
         return false;
       }
 
@@ -211,6 +225,11 @@ const SeleccionRQView = () => {
         [
           rq.CodigoRQ,
           rq.IdRQOperaciones,
+          rq.IdRetiroLaboral,
+          rq.ConsecutivoRQ,
+          rq.NombreUsuarioCancelacion,
+          rq.UsuarioCancelacion,
+          rq.MotivoCancelacion,
           rq.TipoRQ,
           rq.NumeroIdentificacion,
           rq.NombreCompleto,
@@ -250,6 +269,10 @@ const SeleccionRQView = () => {
   };
 
   const ejecutarAccion = async (idRq, accion, mensajeExito) => {
+    if (rqs.some((rq) => String(rq.IdRQOperaciones) === String(idRq) && esCancelada(rq))) {
+      setError("La RQ está cancelada y solo permite consulta.");
+      return false;
+    }
     setGuardando(idRq);
     setError("");
     setMensaje("");
@@ -450,7 +473,7 @@ const SeleccionRQView = () => {
 
   useEffect(() => {
     const idRq = rqExpandida;
-    if (!idRq || pestanaActiva === "CERRADO") return undefined;
+    if (!idRq || ["CERRADO", "CANCELADO"].includes(pestanaActiva)) return undefined;
 
     const termino = String(busquedaCandidatoPorRq[idRq] || "").trim();
     if (termino.length < 2 || candidatoSeleccionadoPorRq[idRq]) {
@@ -815,7 +838,7 @@ const SeleccionRQView = () => {
                     onClick={() => setPestanaActiva(estado.id)}
                     className={`rounded-xl border px-4 py-2 text-sm font-semibold transition ${
                       pestanaActiva === estado.id
-                        ? "border-emerald-600 bg-emerald-600 text-white"
+                        ? (estado.id === "CANCELADO" ? "border-red-700 bg-red-700 text-white" : "border-emerald-600 bg-emerald-600 text-white")
                         : "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
                     }`}
                   >
@@ -881,12 +904,13 @@ const SeleccionRQView = () => {
               <div>Tipificación</div>
               <div>Recibida</div>
               <div className="text-center">
-                {pestanaActiva === "CERRADO" ? "Días totales de gestión" : "Días en proceso"}
+                {pestanaActiva === "CANCELADO" ? "Cancelación" : pestanaActiva === "CERRADO" ? "Días totales de gestión" : "Días en proceso"}
               </div>
               <div className="text-center">Acción</div>
             </div>
 
             {rqsFiltradas.map((rq) => {
+              const cancelada = esCancelada(rq);
               const abierta = rqExpandida === rq.IdRQOperaciones;
               const candidatos = Array.isArray(rq.Candidatos) ? rq.Candidatos : [];
               const cantidadSolicitada = Number(rq.CantidadSolicitada || 0);
@@ -954,7 +978,7 @@ const SeleccionRQView = () => {
                         {rq.CantidadContratados || 0}/{rq.CantidadSolicitada || 0}
                       </p>
                       <p className="mt-1 text-xs text-slate-500">
-                        Pendientes: {rq.CantidadPendientes ?? 0}
+                        {cancelada ? "Fuera de gestión" : `Pendientes: ${rq.CantidadPendientes ?? 0}`}
                       </p>
                     </CeldaMovil>
 
@@ -977,13 +1001,13 @@ const SeleccionRQView = () => {
 
                     <CeldaMovil
                       titulo={
-                        pestanaActiva === "CERRADO"
+                        cancelada ? "Cancelación" : pestanaActiva === "CERRADO"
                           ? "Días totales de gestión"
                           : "Días en proceso"
                       }
                     >
                       <div className="xl:flex xl:justify-center">
-                        <span
+                        {cancelada ? <span className="rounded-full border border-red-200 bg-red-50 px-2 py-1 text-xs font-semibold text-red-800">CANCELADA</span> : <span
                           className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${
                             String(rq.EstadoBandeja || "").toUpperCase() === "CERRADO"
                               ? "border-emerald-200 bg-emerald-50 text-emerald-700"
@@ -999,7 +1023,7 @@ const SeleccionRQView = () => {
                             ◷
                           </span>
                           {rq.DiasGestionRQ ?? 0} {Number(rq.DiasGestionRQ ?? 0) === 1 ? "día" : "días"}
-                        </span>
+                        </span>}
                       </div>
                     </CeldaMovil>
 
@@ -1010,13 +1034,30 @@ const SeleccionRQView = () => {
                         onClick={() => toggleDetalle(rq.IdRQOperaciones)}
                         className="w-full xl:w-auto"
                       >
-                        {abierta ? "Cerrar" : "Gestionar"}
+                        {abierta ? "Cerrar" : cancelada ? "Ver" : "Gestionar"}
                       </Button>
                     </div>
                   </div>
 
                   {abierta && (
                     <div className="border-t border-slate-200 bg-slate-50/70 p-4 md:p-5">
+                      {cancelada && (
+                        <div className="mb-4 rounded-2xl border border-red-200 bg-red-50 p-4">
+                          <h3 className="font-bold text-red-800">Cancelada por Operaciones · Solo consulta</h3>
+                          <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                            <Dato titulo="ID retiro" valor={rq.IdRetiroLaboral} />
+                            <Dato titulo="ID Paz y Salvo" valor={rq.IdPazYSalvo} />
+                            <Dato titulo="ID RQ" valor={rq.IdRQOperaciones} />
+                            <Dato titulo="Consecutivo RQ" valor={rq.ConsecutivoRQ} />
+                            <Dato titulo="Creación del retiro" valor={formatearFechaAuditoria(rq.FechaCreacionRetiro)} />
+                            <Dato titulo="Creación de la RQ" valor={formatearFechaAuditoria(rq.FechaCreacion)} />
+                            <Dato titulo="Fecha y hora de cancelación" valor={formatearFechaAuditoria(rq.FechaCancelacion)} />
+                            <Dato titulo="Cancelado por" valor={rq.NombreUsuarioCancelacion || rq.UsuarioCancelacion} />
+                            <Dato titulo="Usuario de acceso" valor={rq.UsuarioCancelacion} />
+                          </div>
+                          <div className="mt-3"><BloqueTexto titulo="Motivo de cancelación" valor={rq.MotivoCancelacion} /></div>
+                        </div>
+                      )}
                       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                         <Dato titulo="Empresa contratante" valor={empresaContratanteRQ(rq)} />
                         <Dato titulo="Solicitante" valor={rq.NombreLider} />
@@ -1084,7 +1125,7 @@ const SeleccionRQView = () => {
                         />
                       </div>
 
-                      {pestanaActiva !== "CERRADO" && (
+                      {!esCancelada(rq) && pestanaActiva !== "CERRADO" && (
                         <>
                           <div className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
                             <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
@@ -1337,7 +1378,7 @@ const SeleccionRQView = () => {
                             </p>
                           </div>
 
-                          {pestanaActiva !== "CERRADO" && (
+                          {!esCancelada(rq) && pestanaActiva !== "CERRADO" && (
                             <Button
                               type="button"
                               variant="outline"
@@ -1418,7 +1459,7 @@ const SeleccionRQView = () => {
                                     candidato.ActivoVinculacion &&
                                     !candidato.CuentaComoCubierto &&
                                     [18, 19, 20, 21, 22, 26].includes(Number(candidato.IdEstadoProceso)) &&
-                                    pestanaActiva !== "CERRADO" && (
+                                    !esCancelada(rq) && pestanaActiva !== "CERRADO" && (
                                       <Button
                                         type="button"
                                         onClick={() => setConfirmacionAvance({
@@ -1435,7 +1476,7 @@ const SeleccionRQView = () => {
                                     )}
                                   {candidato.ActivoVinculacion &&
                                     !candidato.CuentaComoCubierto &&
-                                    pestanaActiva !== "CERRADO" && (
+                                    !esCancelada(rq) && pestanaActiva !== "CERRADO" && (
                                       <Button
                                         type="button"
                                         variant="outline"

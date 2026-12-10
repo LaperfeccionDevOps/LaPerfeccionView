@@ -62,6 +62,7 @@ const formatearFechaHoraColombia = (valor) => {
     year: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
+    second: '2-digit',
     hour12: true,
   });
 };
@@ -155,6 +156,13 @@ const mapRetiroApi = (item) => ({
   estado: Number(item.IdEstadoProceso),
   estadoTexto: item.EstadoProceso || item.EstadoCasoRRLL || 'Sin estado',
   estadoCasoRRLL: item.EstadoCasoRRLL || '',
+  motivoCancelacion: item.MotivoCancelacion || '',
+  fechaCancelacion: item.FechaCancelacion || '',
+  usuarioCancelacion: item.UsuarioCancelacion || '',
+  nombreUsuarioCancelacion: item.NombreUsuarioCancelacion || '',
+  idRQOperaciones: item.IdRQOperaciones ?? null,
+  consecutivoRQ: item.ConsecutivoRQ ?? null,
+  idPazYSalvo: item.IdPazYSalvo ?? null,
   motivo: item.MotivoRetiro || '',
   tipificacion: item.TipificacionRetiro || '',
   observacionRRLL: item.ObservacionRetiro || item.ObservacionGeneral || '',
@@ -872,6 +880,7 @@ const enviarCartaCesantias = async (retiro) => {
   };
 
 const grupoEstadoRetiro = (r) => {
+  if (String(r.estadoCasoRRLL).toUpperCase() === 'CANCELADO') return 'cancelados';
   const estadoId = Number(r.estado);
   const texto = String(r.estadoTexto || r.estadoCasoRRLL || '').toLowerCase();
 
@@ -931,6 +940,7 @@ const totalesPeriodo = useMemo(() => {
     (totales, retiro) => {
       const grupo = grupoEstadoRetiro(retiro);
 
+      if (grupo === 'cancelados') return totales;
       totales.total += 1;
       if (grupo === 'abiertos') totales.abiertos += 1;
       if (grupo === 'nomina') totales.cerrados += 1;
@@ -970,6 +980,9 @@ const retirosFiltrados = useMemo(() => {
 
     const coincideEstado = grupoEstadoRetiro(r) === filtroEstado;
 
+    if (filtroEstado === 'cancelados' || grupoEstadoRetiro(r) === 'cancelados') {
+      return coincideEstado && coincideBusqueda;
+    }
     if (q) {
       return coincideBusqueda;
     }
@@ -1016,15 +1029,17 @@ const retiroIndicador = useMemo(() => {
   if (!q) return null;
 
   return retirosPeriodo.find((r) =>
-    String(r.identificacion || '').toLowerCase().includes(q) ||
-    String(r.nombre || '').toLowerCase().includes(q)
+    grupoEstadoRetiro(r) !== 'cancelados' && (
+      String(r.identificacion || '').toLowerCase().includes(q) ||
+      String(r.nombre || '').toLowerCase().includes(q)
+    )
   ) || null;
 }, [busquedaIndicador, retirosPeriodo]);
 
   const esRetiroAbiertoOperaciones = retiroSeleccionado?.esAbiertoOperaciones === true;
 
   const puedeGestionar =
-    !esRetiroAbiertoOperaciones &&
+    !esRetiroAbiertoOperaciones && grupoEstadoRetiro(retiroSeleccionado || {}) !== 'cancelados' &&
     (retiroSeleccionado?.puedeGestionarNomina === true ||
       retiroSeleccionado?.estado === 32);
 
@@ -1311,6 +1326,7 @@ const retiroIndicador = useMemo(() => {
               Abiertos RRLL
             </Button>
 
+            <Button type="button" variant={getFiltroButtonVariant('cancelados')} size="sm" onClick={() => setFiltroEstado('cancelados')}>Cancelados</Button>
             <Button type="button" variant={getFiltroButtonVariant('nomina')} size="sm" className="h-auto min-h-9 whitespace-normal px-2 py-2 text-xs sm:text-sm" onClick={() => setFiltroEstado('nomina')}>
               Cerrados
             </Button>
@@ -1340,8 +1356,8 @@ const retiroIndicador = useMemo(() => {
                    <th className="text-left p-4 min-w-[150px]">Identificación</th>
                   <th className="text-left p-4 min-w-[260px]">Trabajador</th>
                   <th className="text-left p-4 min-w-[150px]">Estado</th>
-                  <th className="text-center p-4 min-w-[300px]">Comunicaciones</th>
-                  <th className="text-left p-4 min-w-[190px]">Fecha pago liquidación</th>
+                  <th className="text-center p-4 min-w-[300px]">{filtroEstado === 'cancelados' ? 'Número de retiro' : 'Comunicaciones'}</th>
+                  <th className="text-left p-4 min-w-[190px]">{filtroEstado === 'cancelados' ? 'Fecha cancelación' : 'Fecha pago liquidación'}</th>
                   <th className="text-center p-4 min-w-[120px]">Acción</th>
                 </tr>
               )}
@@ -1409,8 +1425,8 @@ const retiroIndicador = useMemo(() => {
                       </td>
 
                       <td className="p-4">
-                        <span className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${getEstadoBadge(r.estado)}`}>
-                          {grupoEstadoRetiro(r) === 'nomina'
+                        <span className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${grupoEstadoRetiro(r) === 'cancelados' ? 'bg-red-100 text-red-800' : getEstadoBadge(r.estado)}`}>
+                          {grupoEstadoRetiro(r) === 'cancelados' ? 'Cancelado' : grupoEstadoRetiro(r) === 'nomina'
                             ? 'Cerrado'
                             : grupoEstadoRetiro(r) === 'retirados'
                               ? 'Retirado'
@@ -1419,12 +1435,12 @@ const retiroIndicador = useMemo(() => {
                       </td>
 
                       <td className="p-4">
-                        <div className="flex flex-row items-center justify-center gap-1.5 whitespace-nowrap">
+                        {grupoEstadoRetiro(r) === 'cancelados' ? <span className="font-semibold">#{r.idRetiroLaboral}</span> : <div className="flex flex-row items-center justify-center gap-1.5 whitespace-nowrap">
                           <button
                             type="button"
                             title="Enviar certificado laboral"
                             onClick={() => enviarCertificadoLaboral(r)}
-                            disabled={procesando || !["ALP", "MI"].includes(r.empresaCodigo)}
+                            disabled={grupoEstadoRetiro(r) === 'cancelados' || procesando || !["ALP", "MI"].includes(r.empresaCodigo)}
                             className="w-8 h-8 rounded-lg border border-emerald-300 text-emerald-700 hover:bg-emerald-50 flex items-center justify-center text-sm disabled:opacity-50"
                           >
                             ✉️
@@ -1434,7 +1450,7 @@ const retiroIndicador = useMemo(() => {
                             type="button"
                             title="Descargar certificado laboral"
                             onClick={() => descargarCertificadoLaboral(r)}
-                            disabled={!["ALP", "MI"].includes(r.empresaCodigo)}
+                            disabled={grupoEstadoRetiro(r) === 'cancelados' || !["ALP", "MI"].includes(r.empresaCodigo)}
                             className="w-8 h-8 rounded-lg border border-blue-300 text-blue-700 hover:bg-blue-50 flex items-center justify-center text-sm"
                           >
                             ⬇️
@@ -1446,7 +1462,7 @@ const retiroIndicador = useMemo(() => {
                             type="button"
                             title="Enviar carta de cesantías"
                             onClick={() => enviarCartaCesantias(r)}
-                            disabled={procesando || !["ALP", "MI"].includes(r.empresaCodigo)}
+                            disabled={grupoEstadoRetiro(r) === 'cancelados' || procesando || !["ALP", "MI"].includes(r.empresaCodigo)}
                             className="w-8 h-8 rounded-lg border border-emerald-300 text-emerald-700 hover:bg-emerald-50 flex items-center justify-center text-sm disabled:opacity-50"
                           >
                             💰
@@ -1456,16 +1472,16 @@ const retiroIndicador = useMemo(() => {
                             type="button"
                             title="Descargar carta de cesantías"
                             onClick={() => descargarCartaCesantias(r)}
-                            disabled={!["ALP", "MI"].includes(r.empresaCodigo)}
+                            disabled={grupoEstadoRetiro(r) === 'cancelados' || !["ALP", "MI"].includes(r.empresaCodigo)}
                             className="w-8 h-8 rounded-lg border border-blue-300 text-blue-700 hover:bg-blue-50 flex items-center justify-center text-sm"
                           >
                             ⬇️
                           </button>
-                        </div>
+                        </div>}
                       </td>
 
                       <td className="p-4 whitespace-nowrap">
-                        {r.fechaPagoLiquidacion
+                        {grupoEstadoRetiro(r) === 'cancelados' ? formatearFechaHoraColombia(r.fechaCancelacion) : r.fechaPagoLiquidacion
                           ? new Date(`${r.fechaPagoLiquidacion}T00:00:00`).toLocaleDateString('es-CO', {
                               timeZone: 'America/Bogota',
                               day: '2-digit',
@@ -1532,17 +1548,19 @@ const retiroIndicador = useMemo(() => {
                   </>
                 ) : (
                   <>
-                    <p><span className="font-semibold text-gray-500">Estado: </span><span className={`rounded-full px-2 py-1 font-semibold ${getEstadoBadge(r.estado)}`}>{grupoEstadoRetiro(r) === 'nomina' ? 'Cerrado' : grupoEstadoRetiro(r) === 'retirados' ? 'Retirado' : 'Abierto RRLL'}</span></p>
+                    <p><span className="font-semibold text-gray-500">Estado: </span><span className={`rounded-full px-2 py-1 font-semibold ${grupoEstadoRetiro(r) === 'cancelados' ? 'bg-red-100 text-red-800' : getEstadoBadge(r.estado)}`}>{grupoEstadoRetiro(r) === 'cancelados' ? 'Cancelado' : grupoEstadoRetiro(r) === 'nomina' ? 'Cerrado' : grupoEstadoRetiro(r) === 'retirados' ? 'Retirado' : 'Abierto RRLL'}</span></p>
+                    {grupoEstadoRetiro(r) === 'cancelados' ? <><p>Retiro #{r.idRetiroLaboral}</p><p>Fecha cancelación: {formatearFechaHoraColombia(r.fechaCancelacion)}</p></> : <>
                     <p><span className="font-semibold text-gray-500">Fecha pago liquidación: </span>{r.fechaPagoLiquidacion ? new Date(`${r.fechaPagoLiquidacion}T00:00:00`).toLocaleDateString('es-CO', {timeZone:'America/Bogota',day:'2-digit',month:'2-digit',year:'numeric'}) : 'Sin fecha'}</p>
                     <div className="rounded-xl bg-gray-50 p-3">
                       <p className="mb-2 font-semibold text-gray-600">Comunicaciones</p>
                       <div className="grid grid-cols-2 gap-2">
-                        <Button type="button" size="sm" variant="outline" className="h-auto min-h-9 whitespace-normal text-xs" disabled={procesando || !['ALP','MI'].includes(r.empresaCodigo)} onClick={() => enviarCertificadoLaboral(r)}>Enviar certificado</Button>
-                        <Button type="button" size="sm" variant="outline" className="h-auto min-h-9 whitespace-normal text-xs" disabled={!['ALP','MI'].includes(r.empresaCodigo)} onClick={() => descargarCertificadoLaboral(r)}>Descargar certificado</Button>
-                        <Button type="button" size="sm" variant="outline" className="h-auto min-h-9 whitespace-normal text-xs" disabled={procesando || !['ALP','MI'].includes(r.empresaCodigo)} onClick={() => enviarCartaCesantias(r)}>Enviar cesantías</Button>
-                        <Button type="button" size="sm" variant="outline" className="h-auto min-h-9 whitespace-normal text-xs" disabled={!['ALP','MI'].includes(r.empresaCodigo)} onClick={() => descargarCartaCesantias(r)}>Descargar cesantías</Button>
+                        <Button type="button" size="sm" variant="outline" className="h-auto min-h-9 whitespace-normal text-xs" disabled={grupoEstadoRetiro(r) === 'cancelados' || procesando || !['ALP','MI'].includes(r.empresaCodigo)} onClick={() => enviarCertificadoLaboral(r)}>Enviar certificado</Button>
+                        <Button type="button" size="sm" variant="outline" className="h-auto min-h-9 whitespace-normal text-xs" disabled={grupoEstadoRetiro(r) === 'cancelados' || !['ALP','MI'].includes(r.empresaCodigo)} onClick={() => descargarCertificadoLaboral(r)}>Descargar certificado</Button>
+                        <Button type="button" size="sm" variant="outline" className="h-auto min-h-9 whitespace-normal text-xs" disabled={grupoEstadoRetiro(r) === 'cancelados' || procesando || !['ALP','MI'].includes(r.empresaCodigo)} onClick={() => enviarCartaCesantias(r)}>Enviar cesantías</Button>
+                        <Button type="button" size="sm" variant="outline" className="h-auto min-h-9 whitespace-normal text-xs" disabled={grupoEstadoRetiro(r) === 'cancelados' || !['ALP','MI'].includes(r.empresaCodigo)} onClick={() => descargarCartaCesantias(r)}>Descargar cesantías</Button>
                       </div>
                     </div>
+                    </>}
                   </>
                 )}
               </div>
@@ -1616,6 +1634,11 @@ const retiroIndicador = useMemo(() => {
             </div>
 
             <div className="min-w-0 p-3 sm:p-8 space-y-4 sm:space-y-6">
+              {grupoEstadoRetiro(retiroSeleccionado) === 'cancelados' && <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm space-y-2"><p className="font-bold">Retiro #{retiroSeleccionado.idRetiroLaboral} · Cancelado · Solo consulta</p><p>Fecha creación: {formatearFechaHoraColombia(retiroSeleccionado.fechaCreacion)}</p><p>Fecha cancelación: {formatearFechaHoraColombia(retiroSeleccionado.fechaCancelacion)}</p><p>Cancelado por: {retiroSeleccionado.nombreUsuarioCancelacion || retiroSeleccionado.usuarioCancelacion || 'Sin información'}</p>
+                <p>Usuario de acceso: {retiroSeleccionado.usuarioCancelacion || 'Sin información'}</p>
+                <p>Paz y Salvo: {retiroSeleccionado.idPazYSalvo ?? 'Sin registro asociado'}</p>
+                <p>ID RQ: {retiroSeleccionado.idRQOperaciones ?? 'Sin RQ asociada'}</p>
+                <p>Consecutivo RQ: {retiroSeleccionado.consecutivoRQ ?? 'Sin consecutivo'}</p><p className="break-words">Motivo: {retiroSeleccionado.motivoCancelacion}</p></div>}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className="border rounded-2xl p-5 bg-gray-50">
                   <div className="flex items-center gap-2 text-emerald-700 font-bold mb-4">
@@ -1641,8 +1664,8 @@ const retiroIndicador = useMemo(() => {
 
                     <div>
                       <p className="text-gray-500 font-semibold">Estado</p>
-                      <span className={`inline-flex mt-1 px-3 py-1 rounded-full text-xs font-semibold ${getEstadoBadge(retiroSeleccionado.estado)}`}>
-                        {grupoEstadoRetiro(retiroSeleccionado) === 'nomina'
+                      <span className={`inline-flex mt-1 px-3 py-1 rounded-full text-xs font-semibold ${grupoEstadoRetiro(retiroSeleccionado) === 'cancelados' ? 'bg-red-100 text-red-800' : getEstadoBadge(retiroSeleccionado.estado)}`}>
+                        {grupoEstadoRetiro(retiroSeleccionado) === 'cancelados' ? 'Cancelado' : grupoEstadoRetiro(retiroSeleccionado) === 'nomina'
                         ? 'Cerrado'
                         : grupoEstadoRetiro(retiroSeleccionado) === 'retirados'
                           ? 'Retirado'

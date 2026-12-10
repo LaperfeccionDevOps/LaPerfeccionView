@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   CalendarDays,
@@ -1045,6 +1045,14 @@ const CampoArchivo = ({
 
 const OperacionesRetirosView = () => {
   const location = useLocation();
+  const navigate = useNavigate();
+  const [procesoPendiente, setProcesoPendiente] = useState(null);
+  const [motivoCancelacion, setMotivoCancelacion] = useState("");
+  const [confirmarCancelacion, setConfirmarCancelacion] = useState(false);
+  const [errorCancelacion, setErrorCancelacion] = useState("");
+  const [cancelandoProceso, setCancelandoProceso] = useState(false);
+  const [consultandoPendiente, setConsultandoPendiente] = useState(false);
+  const accionPendienteRef = useRef(false);
   const procesoContinuacionCargadoRef = useRef(false);
 
   const [searchTerm, setSearchTerm] = useState("");
@@ -1953,8 +1961,103 @@ const OperacionesRetirosView = () => {
     procesoContinuacionCargadoRef.current = false;
   };
 
+  // Consulta puntual, incluyendo retiros enviados a RRLL.
+  const consultarProcesoPorDocumento = async (documento, id = null) => {
+    if (!documento) throw new Error("No fue posible identificar el documento del trabajador.");
+    const response = await fetch(`${API_URL}/operaciones/retiros/proceso-activo/por-documento/${encodeURIComponent(documento)}`, {
+      headers: construirHeaders(), cache: "no-store",
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || data?.success !== true) {
+      throw new Error(typeof data?.detail === "string" ? data.detail : "No fue posible verificar los retiros pendientes.");
+    }
+    if (!data.data) return false;
+    if (id && String(data.data.IdRegistroPersonal) !== String(id)) throw new Error("El retiro encontrado no corresponde al trabajador seleccionado.");
+    setProcesoPendiente(data.data);
+    setMotivoCancelacion("");
+    setConfirmarCancelacion(false);
+    setErrorCancelacion("");
+    return true;
+  };
+
+  const consultarProcesoPendiente = (trabajador) => consultarProcesoPorDocumento(
+    obtenerIdentificacion(trabajador), obtenerIdRegistroPersonal(trabajador)
+  );
+
+  const revisarRetiroExistente = async (trabajador) => {
+    if (consultandoPendiente || procesoPendiente || accionPendienteRef.current) return;
+    setConsultandoPendiente(true);
+    try {
+      if (!(await consultarProcesoPendiente(trabajador))) {
+        setMensaje("No existe un retiro activo gestionable desde Operaciones.");
+        setTipoMensaje("warning");
+      }
+    } catch (error) {
+      setMensaje(error.message);
+      setTipoMensaje("error");
+    } finally { setConsultandoPendiente(false); }
+  };
+
+  const cerrarAvisoPendiente = () => {
+    if (accionPendienteRef.current) return;
+    setProcesoPendiente(null);
+    setConfirmarCancelacion(false);
+    setMotivoCancelacion("");
+    setErrorCancelacion("");
+  };
+
+  const seguirProcesoPendiente = () => {
+    if (!procesoPendiente?.IdRetiroLaboral || procesoPendiente.SoloConsulta || accionPendienteRef.current) return;
+    const proceso = procesoPendiente;
+    cerrarAvisoPendiente();
+    procesoContinuacionCargadoRef.current = false;
+    navigate("/operaciones/retiros", { state: {
+      modo: "CONTINUAR_PROCESO",
+      IdRetiroLaboral: proceso.IdRetiroLaboral,
+      IdRegistroPersonal: proceso.IdRegistroPersonal,
+    }});
+  };
+
+  const cancelarProcesoPendiente = async () => {
+    const id = procesoPendiente?.IdRetiroLaboral;
+    const motivo = motivoCancelacion.trim();
+    if (!id || procesoPendiente?.PuedeCancelar !== true || accionPendienteRef.current) return;
+    if (!motivo || motivo.length > 5000) {
+      setErrorCancelacion("Escribe un motivo de cancelación de 1 a 5000 caracteres.");
+      return;
+    }
+    accionPendienteRef.current = true;
+    setCancelandoProceso(true);
+    setErrorCancelacion("");
+    try {
+      const response = await fetch(`${API_URL}/operaciones/retiros/proceso/${id}/cancelar`, {
+        method: "POST",
+        headers: { ...construirHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ MotivoCancelacion: motivo }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || data?.EstadoCasoRRLL !== "CANCELADO" || String(data?.IdRetiroLaboral) !== String(id)) {
+        throw new Error(typeof data?.detail === "string" ? data.detail : "No se pudo confirmar la cancelación. Verifica el estado antes de reintentar.");
+      }
+      limpiarGestionRetiro();
+      setTrabajadores([]);
+      setSearchApplied("");
+      setBusquedaRealizada(false);
+      setProcesoPendiente(null);
+      setConfirmarCancelacion(false);
+      setMotivoCancelacion("");
+      setMensaje(`Retiro ${id} cancelado correctamente. El trabajador continúa contratado.`);
+      setTipoMensaje("success");
+    } catch (error) {
+      setErrorCancelacion(error?.message || "No fue posible confirmar la cancelación.");
+    } finally {
+      accionPendienteRef.current = false;
+      setCancelandoProceso(false);
+    }
+  };
+
   const handleBuscar = async () => {
-    if (location.state?.modo === "CONTINUAR_PROCESO") return;
+    if (location.state?.modo === "CONTINUAR_PROCESO" || loadingSearch || consultandoPendiente || procesoPendiente || accionPendienteRef.current) return;
     const criterio = searchTerm.trim();
 
     setMensaje("");
@@ -1978,6 +2081,7 @@ const OperacionesRetirosView = () => {
     try {
       setLoadingSearch(true);
 
+      if (/^\d+$/.test(criterio) && await consultarProcesoPorDocumento(criterio)) return;
       const lista = await consultarTrabajadores(criterio);
 
       setTrabajadores(lista);
@@ -2031,10 +2135,9 @@ const OperacionesRetirosView = () => {
           criterioNormalizado
       );
 
-      if (coincidenciaExactaDocumento) {
-        seleccionarTrabajador(coincidenciaExactaDocumento);
-      } else if (encontrados.length === 1) {
-        seleccionarTrabajador(encontrados[0]);
+      const coincidencia = coincidenciaExactaDocumento || (encontrados.length === 1 ? encontrados[0] : null);
+      if (coincidencia) {
+        if (!(await consultarProcesoPendiente(coincidencia))) seleccionarTrabajador(coincidencia);
       }
     } catch (error) {
       console.error(
@@ -2107,6 +2210,18 @@ const OperacionesRetirosView = () => {
 
     if (!trabajadorParaFormulario) {
       return;
+    }
+
+    if (consultandoPendiente || procesoPendiente || accionPendienteRef.current) return;
+    setConsultandoPendiente(true);
+    try {
+      if (await consultarProcesoPendiente(trabajadorParaFormulario)) return;
+    } catch (error) {
+      setMensaje(error?.message || "No fue posible verificar el retiro pendiente.");
+      setTipoMensaje("error");
+      return;
+    } finally {
+      setConsultandoPendiente(false);
     }
 
     setFechaHoraApertura(new Date().toISOString());
@@ -3312,7 +3427,7 @@ const OperacionesRetirosView = () => {
 
   useEffect(() => {
     cargarProcesoPendienteExistente();
-  }, []);
+  }, [location.key]);
 
   useEffect(() => {
     if (retiroGuardado?.IdPazYSalvo && !retiroGuardado?.ModoContinuacion && !validacionesModificadas) {
@@ -3656,7 +3771,7 @@ const OperacionesRetirosView = () => {
             type="button"
             variant="outline"
             onClick={handleBuscar}
-            disabled={loadingSearch || location.state?.modo === "CONTINUAR_PROCESO"}
+            disabled={loadingSearch || consultandoPendiente || !!procesoPendiente || location.state?.modo === "CONTINUAR_PROCESO"}
             className="min-h-11 w-full rounded-xl border-emerald-300 font-semibold text-emerald-700 hover:bg-emerald-50 lg:w-auto"
           >
             <Search className="mr-2 h-4 w-4" />
@@ -3804,6 +3919,7 @@ const OperacionesRetirosView = () => {
                           onClick={() =>
                             abrirFormularioPazSalvo(trabajador)
                           }
+                          disabled={loadingSearch || consultandoPendiente || !!procesoPendiente}
                           className="min-h-11 w-full rounded-xl bg-emerald-600 px-5 font-semibold text-white hover:bg-emerald-700 lg:w-auto"
                         >
                           <ClipboardCheck className="mr-2 h-5 w-5" />
@@ -3811,8 +3927,7 @@ const OperacionesRetirosView = () => {
                         </Button>
                       ) : (
                         <div className="rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-600">
-                          El trabajador no se encuentra
-                          contratado.
+                          <Button type="button" variant="outline" disabled={loadingSearch || consultandoPendiente || !!procesoPendiente} onClick={() => revisarRetiroExistente(trabajador)}>Consultar retiro existente</Button>
                         </div>
                       )}
                     </div>
@@ -3823,6 +3938,32 @@ const OperacionesRetirosView = () => {
           )}
         </div>
       </section>
+
+      {procesoPendiente && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-labelledby="titulo-retiro-pendiente">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
+            <h2 id="titulo-retiro-pendiente" className="text-xl font-bold text-gray-900">{confirmarCancelacion ? "Cancelar proceso de retiro" : "El trabajador tiene un retiro en proceso"}</h2>
+            <p className="mt-3 font-semibold">{procesoPendiente.NombreCompleto}</p>
+            <p className="mt-1 text-sm text-gray-600">Retiro: {procesoPendiente.IdRetiroLaboral} · RQ #{procesoPendiente.IdRQOperaciones || "Sin registro"} · Paz y salvo: {procesoPendiente.EstadoPazYSalvo || "Sin registro"} · RQ: {procesoPendiente.EstadoRQ || "Sin registro"}</p>
+            <p className="mt-2 text-sm text-gray-600">Estado: {procesoPendiente.SoloConsulta ? "Enviado a RRLL · Solo consulta" : "Pendiente en Operaciones"}</p>
+            <p className="mt-1 text-sm text-gray-600">Creación: {formatearFechaHoraColombia(procesoPendiente.FechaCreacion) || "Sin fecha"}</p>
+            {procesoPendiente.PuedeCancelar !== true && <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">La cancelación no está habilitada para este usuario o estado del proceso.</p>}
+            {confirmarCancelacion ? (
+              <>
+                <p className="mt-4 text-sm text-red-700">Se cancelarán el retiro, el paz y salvo y la RQ asociada, si existe. Se conservará el historial y el trabajador continuará contratado.</p>
+                <label htmlFor="motivo-cancelacion-retiro" className="mt-4 block text-sm font-semibold">Motivo de cancelación *</label>
+                <textarea id="motivo-cancelacion-retiro" autoFocus rows={4} maxLength={5000} disabled={cancelandoProceso} value={motivoCancelacion} onChange={e => setMotivoCancelacion(e.target.value)} className="mt-2 w-full rounded-xl border border-gray-300 p-3" />
+              </>
+            ) : <p className="mt-4 text-sm text-gray-600">{procesoPendiente.SoloConsulta ? "El retiro ya fue enviado a RRLL. No se puede editar desde Operaciones." : "Puedes continuar el proceso existente o solicitar su cancelación si está habilitada."}</p>}
+            {errorCancelacion && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{errorCancelacion}</p>}
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <Button type="button" variant="outline" disabled={cancelandoProceso} onClick={confirmarCancelacion ? () => { setConfirmarCancelacion(false); setErrorCancelacion(""); } : cerrarAvisoPendiente}>{confirmarCancelacion ? "Volver" : "Cerrar"}</Button>
+              {!confirmarCancelacion && !procesoPendiente.SoloConsulta && <Button type="button" onClick={seguirProcesoPendiente} className="bg-emerald-600 text-white hover:bg-emerald-700">Seguir proceso</Button>}
+              <Button type="button" disabled={procesoPendiente.PuedeCancelar !== true || cancelandoProceso || (confirmarCancelacion && !motivoCancelacion.trim())} onClick={confirmarCancelacion ? cancelarProcesoPendiente : () => setConfirmarCancelacion(true)} className="bg-red-600 text-white hover:bg-red-700">{cancelandoProceso ? "Cancelando..." : confirmarCancelacion ? "Confirmar cancelación" : "Cancelar proceso"}</Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {trabajadorSeleccionado && formularioAbierto && (
         <section className="w-full min-w-0 rounded-2xl border border-emerald-200 bg-white p-4 shadow-lg sm:p-6 lg:p-8">
