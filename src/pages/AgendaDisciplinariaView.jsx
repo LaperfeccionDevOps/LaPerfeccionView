@@ -125,6 +125,49 @@ export default function AgendaDisciplinariaView({
   const [notificacionReprogramacion, setNotificacionReprogramacion] =
     useState(null);
 
+  const [mostrarHistorial, setMostrarHistorial] = useState(false);
+  const [busquedaHistorial, setBusquedaHistorial] = useState("");
+  const [consultaHistorial, setConsultaHistorial] = useState("");
+  const [historial, setHistorial] = useState([]);
+  const [paginaHistorial, setPaginaHistorial] = useState(1);
+  const [hayMasHistorial, setHayMasHistorial] = useState(false);
+  const [cargandoHistorial, setCargandoHistorial] = useState(false);
+  const [errorHistorial, setErrorHistorial] = useState("");
+
+  const limpiarHistorial = () => {
+    setBusquedaHistorial("");
+    setConsultaHistorial("");
+    setHistorial([]);
+    setPaginaHistorial(1);
+    setHayMasHistorial(false);
+    setErrorHistorial("");
+  };
+
+  const consultarHistorial = async (termino, pagina = 1) => {
+    if (cargandoHistorial || termino.trim().length < 2) return;
+    setCargandoHistorial(true);
+    setErrorHistorial("");
+    setHistorial([]);
+    setHayMasHistorial(false);
+    setConsultaHistorial(termino.trim());
+    try {
+      const params = new URLSearchParams({ busqueda: termino.trim(), pagina: String(pagina) });
+      const res = await fetch(`${API_BASE}/agenda-disciplinaria/reprogramaciones/consulta?${params}`, {
+        headers: { Authorization: `Bearer ${obtenerTokenAutenticacion()}` },
+        cache: "no-store",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(obtenerMensajeBackend(data, "No se pudo consultar el historial."));
+      setHistorial(Array.isArray(data.registros) ? data.registros : []);
+      setPaginaHistorial(pagina);
+      setHayMasHistorial(Boolean(data.hayMas));
+    } catch (err) {
+      setErrorHistorial(err.message || "Error consultando el historial.");
+    } finally {
+      setCargandoHistorial(false);
+    }
+  };
+
   const [solicitudesPendientes, setSolicitudesPendientes] = useState([]);
   const [loadingSolicitudes, setLoadingSolicitudes] = useState(false);
   const [errorSolicitudes, setErrorSolicitudes] = useState("");
@@ -2017,6 +2060,42 @@ export default function AgendaDisciplinariaView({
             </div>
           )}
         </div>
+
+        <section className="mb-5 rounded-2xl border border-blue-200 bg-blue-50 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div><h3 className="font-bold text-blue-900">Historial de reprogramaciones</h3>
+              <p className="text-sm text-blue-800">Consulte las modificaciones de citaciones por trabajador.</p></div>
+            <Button type="button" onClick={() => { if (mostrarHistorial) limpiarHistorial(); setMostrarHistorial(!mostrarHistorial); }} disabled={cargandoHistorial} className="bg-blue-700 text-white hover:bg-blue-800">
+              {mostrarHistorial ? "Ocultar consulta" : "Consultar reprogramaciones"}
+            </Button>
+          </div>
+          {mostrarHistorial && <div className="mt-4 space-y-3">
+            <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); consultarHistorial(busquedaHistorial); }}>
+              <input aria-label="Nombre o número de identificación" placeholder="Nombre o número de identificación" value={busquedaHistorial} maxLength={150} disabled={cargandoHistorial} onChange={(e) => setBusquedaHistorial(e.target.value)} className="min-w-[220px] flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
+              <Button type="submit" disabled={cargandoHistorial || busquedaHistorial.trim().length < 2}>Buscar</Button>
+              <Button type="button" variant="outline" disabled={cargandoHistorial} onClick={limpiarHistorial} className="border-slate-300 bg-white text-slate-700 hover:bg-slate-100">Limpiar</Button>
+            </form>
+            {cargandoHistorial && <p role="status" className="text-sm">Consultando historial...</p>}
+            {errorHistorial && <p role="alert" className="text-sm text-red-700">{errorHistorial}</p>}
+            {!cargandoHistorial && !errorHistorial && consultaHistorial && <p className="text-sm text-slate-600">Resultados para: {consultaHistorial}{historial.length === 0 ? " — Sin reprogramaciones encontradas." : ""}</p>}
+            {historial.map((h) => <article key={h.IdHistorialAgendaProcesoDisciplinario} className="rounded-xl border border-blue-200 bg-white p-4 text-sm space-y-3">
+              <div><h4 className="font-bold">{h.NombreCompleto} · {h.NumeroIdentificacion}</h4><p className="text-slate-600">{formatearExpedienteDisciplinario(h.IdProcesoDisciplinario, h.FechaCreacionAgenda || h.FechaEventoAnterior)}</p></div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div><p className="text-slate-500">Citación anterior</p><b>{formatearFechaVisual(h.FechaEventoAnterior)} · {String(h.HoraInicioAnterior || "").slice(0,5)} – {String(h.HoraFinAnterior || "").slice(0,5)}</b></div>
+                <div><p className="text-slate-500">Nueva citación</p><b>{formatearFechaVisual(h.FechaEventoNueva)} · {String(h.HoraInicioNueva || "").slice(0,5)} – {String(h.HoraFinNueva || "").slice(0,5)}</b></div>
+                <div><p className="text-slate-500">Fecha y hora del cambio</p><b>{formatearFechaVisual(h.FechaMovimiento)} · {String(h.FechaMovimiento || "").slice(11,19)}</b></div>
+                <div><p className="text-slate-500">Usuario registrado</p><b>{h.UsuarioMovimiento || "—"}</b></div>
+              </div>
+              <div><p className="text-slate-500">Motivo de reprogramación</p><p className="whitespace-pre-wrap break-words">{h.Motivo || "—"}</p></div>
+              <p className="text-slate-600">Estado: {h.EstadoAnterior} → {h.EstadoNuevo}</p>
+            </article>)}
+            {!cargandoHistorial && !errorHistorial && (paginaHistorial > 1 || hayMasHistorial) && <div className="flex items-center justify-end gap-3">
+              <Button type="button" variant="outline" disabled={paginaHistorial <= 1} onClick={() => consultarHistorial(consultaHistorial, paginaHistorial - 1)}>Anterior</Button>
+              <span className="text-sm">Página {paginaHistorial}</span>
+              <Button type="button" variant="outline" disabled={!hayMasHistorial} onClick={() => consultarHistorial(consultaHistorial, paginaHistorial + 1)}>Siguiente</Button>
+            </div>}
+          </div>}
+        </section>
 
         <div className="mb-5 overflow-hidden rounded-2xl border border-amber-200 bg-white shadow-sm">
           <div className="flex flex-col gap-3 border-b border-amber-200 bg-amber-50 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
