@@ -930,7 +930,12 @@ export default function AgendaDisciplinariaView({
       const res = await fetch(
         `${API_BASE}/agenda-disciplinaria/horarios-disponibles/${fecha}${
           query ? `?${query}` : ""
-        }`
+        }`,
+        {
+          headers: {
+            Authorization: `Bearer ${obtenerTokenAutenticacion()}`,
+          },
+        }
       );
 
       const data = await res.json().catch(() => ({}));
