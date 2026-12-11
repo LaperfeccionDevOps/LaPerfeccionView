@@ -701,6 +701,25 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
 
     const fetchAspiranteDetalle = async () => {
       try {
+        // Sincronizar antes de consultar entrevistas, referencias y documentos.
+        if (token) {
+          try {
+            await axios.post(
+              `${API_BASE}/aspirantes/${aspirante.id}/sincronizar-seleccion`,
+              {},
+              { headers: { ...authHeaders } }
+            );
+          } catch (error) {
+            if (error?.response?.status !== 403) {
+              toast({
+                title: 'Sincronización de Selección pendiente',
+                description: error?.response?.data?.detail || 'No se pudo actualizar la información documental.',
+                variant: 'destructive',
+              });
+            }
+          }
+        }
+        if (!vigente) return;
         const consultaCiclos = getAspirantePorCiclos(aspirante.id).catch(error => ({ error }));
         const response = await getAspirante(aspirante.id);
         if (!vigente) return;
