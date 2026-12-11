@@ -388,7 +388,6 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       observacionesNucleoFamiliar:
         aspirante?.observacionesNucleFamiliarEntrevista ||
         aspirante?.observacionesNucleoFamiliar ||
-        prev.observacionesNucleoFamiliar ||
         '',
       entrevistadoPor: entrevistaBase?.EntrevistadorPor || prev.entrevistadoPor || '',
       haTenidoAccidentes: entrevistaBase?.HaTenidoAccide ? 'SI' : 'NO',
@@ -417,7 +416,7 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
     });
   };
 
-  const generarYAdjuntarPdfEntrevista = async (idRegistro, fechaUltimoGuardado = null) => {
+  const generarYAdjuntarPdfEntrevista = async (idRegistro, fechaUltimoGuardado = null, contextoAcademico = "") => {
     const experienciasValidas = Array.isArray(aspirante?.experienciaLaboral)
       ? aspirante.experienciaLaboral.slice(0, 2)
       : [];
@@ -486,11 +485,11 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
         ''
       ).toUpperCase(),
 
-      ASPECTOS_ACADEMICOS: (
-        aspirante?.nivelEducativo?.Descripcion ||
-        aspirante?.descripcionNivelEducativo ||
-        ''
-      ).toUpperCase(),
+      ASPECTOS_ACADEMICOS: [
+        (['', 'SIN DEFINIR', 'PRIMARIA', 'SECUNDARIA', 'BACHILLERATO', 'TÉCNICO', 'TECNOLÓGICO', 'UNIVERSITARIO', 'ESPECIALIZACIÓN', 'DOCTORADO'][Number(aspirante?.IdNivelEducativo)] ||
+          aspirante?.nivelEducativo?.Descripcion || aspirante?.descripcionNivelEducativo || '').toUpperCase(),
+        contextoAcademico,
+      ].filter(Boolean).join('\n'),
 
       EXPERIENCIA: (observacionExperiencia || '').toUpperCase(),
 
@@ -634,13 +633,28 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       return;
     }
 
+    const contextoFamiliar = String(formData.observacionesNucleoFamiliar || '').trim();
+    if (!contextoFamiliar) {
+      setErrorMsg('Debe diligenciar y guardar el contexto del núcleo familiar antes de guardar la entrevista.');
+      return;
+    }
+    const contextoAcademico = String(aspirante?.ContextoAcademicoSeleccion || '').trim();
+    if (!contextoAcademico) {
+      setErrorMsg('Debe diligenciar y guardar la descripción académica en Formación y Educación antes de guardar la entrevista.');
+      return;
+    }
     const idVinculacionLaboral = getIdVinculacionLaboral();
+    if (!idVinculacionLaboral) {
+      setErrorMsg('No se encontró el ciclo laboral actual. Vuelva a abrir el candidato.');
+      return;
+    }
 
     const payload = {
       IdRegistroPerso: Number(idRegistro),
       ...(idVinculacionLaboral
         ? { IdVinculacionLaboral: Number(idVinculacionLaboral) }
         : {}),
+      ObservacionesNucleoFamiliar: contextoFamiliar,
       Cargo: formData.cargo || null,
       HaTenidoAccide: formData.haTenidoAccidentes === 'Si',
       AccidenteCual: formData.haTenidoAccidentes === 'Si' ? (formData.detalleAccidente || null) : null,
@@ -679,12 +693,28 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
         let errorPdfAdjunto = '';
 
         try {
-          await generarYAdjuntarPdfEntrevista(idRegistro, fechaRespuesta);
+          const base = API_BASE.replace(/\/+$/, '').replace(/\/api$/i, '');
+          const token = getToken();
+          const consulta = await fetch(`${base}/api/entrevistas-candidato/id/${data.IdEntrevista}`, {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          });
+          const resultado = await consulta.json();
+          const guardada = resultado?.data;
+          if (!consulta.ok || String(guardada?.IdVinculacionLaboral) !== String(idVinculacionLaboral) ||
+              String(guardada?.ContextoAcademicoSeleccion || '').trim() !== contextoAcademico) {
+            throw new Error('La descripción académica guardada no coincide con la información actual. Vuelva a abrir el candidato antes de generar el PDF.');
+          }
+          await generarYAdjuntarPdfEntrevista(idRegistro, fechaRespuesta, guardada.ContextoAcademicoSeleccion);
         } catch (errorAdjunto) {
           console.error('Error generando o adjuntando PDF de entrevista:', errorAdjunto);
           errorPdfAdjunto =
             errorAdjunto?.message ||
             'La entrevista se guardó, pero no fue posible generar o adjuntar el PDF automáticamente.';
+        }
+
+        if (errorPdfAdjunto) {
+          setErrorMsg(errorPdfAdjunto);
+          return;
         }
 
         if (typeof onSave === 'function') {
@@ -693,6 +723,7 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
           // actualiza la visualización inmediata cuando el POST no la devuelve.
           onSave({
             ...formData,
+            ContextoAcademicoSeleccion: contextoAcademico,
             ...(idVinculacionLaboral
               ? { IdVinculacionLaboral: Number(idVinculacionLaboral) }
               : {}),
@@ -706,10 +737,6 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
           });
         }
 
-        if (errorPdfAdjunto) {
-          setErrorMsg(errorPdfAdjunto);
-          return;
-        }
       }
       onClose();
     } catch (e) {
