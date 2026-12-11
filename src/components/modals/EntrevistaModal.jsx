@@ -416,49 +416,29 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
     });
   };
 
-  const generarYAdjuntarPdfEntrevista = async (idRegistro, fechaUltimoGuardado = null, contextoAcademico = "") => {
+  const generarYAdjuntarPdfEntrevista = async (idRegistro, fechaUltimoGuardado = null, contextoAcademico = "", contextoLaboral = "") => {
+    const general = String(contextoLaboral || '').trim();
     const experienciasValidas = Array.isArray(aspirante?.experienciaLaboral)
-      ? aspirante.experienciaLaboral.slice(0, 2)
-      : [];
-
-    let observacionExperiencia = '';
-
-    if (experienciasValidas.length > 0) {
-      try {
-        const observacionesExperiencias = [];
-
-        for (let i = 0; i < experienciasValidas.length; i++) {
-          const exp = experienciasValidas[i];
-
-          const idExp =
-            exp?.IdExperienciaLaboral ||
-            exp?.id ||
-            null;
-
-          if (!idExp) continue;
-
-          const resObs = await GetObservacionesExperienciaLaboral(idExp);
-          if (!resObs?.ok) continue;
-
-          const dataObs = await resObs.json();
-
-          const observacion = String(dataObs?.Observaciones || '').trim();
-          const empresa = String(exp?.Compania || '').trim();
-
-          if (observacion) {
-            observacionesExperiencias.push(
-              empresa
-                ? `${i + 1}. ${empresa}: ${observacion}`
-                : `${i + 1}. ${observacion}`
-            );
-          }
-        }
-
-        observacionExperiencia = observacionesExperiencias.join(' | ');
-      } catch (e) {
-        console.error('Error consultando observaciones de experiencia laboral para PDF automático:', e);
+      ? (general ? aspirante.experienciaLaboral : aspirante.experienciaLaboral.slice(0, 2)) : [];
+    const partes = [];
+    for (const [i, exp] of experienciasValidas.entries()) {
+      const empresa = String(exp?.Compania || exp?.compania || exp?.Compañia || exp?.compañia || '').trim();
+      const funciones = String(exp?.Funciones || exp?.funciones || '').trim();
+      let observacion = '';
+      if (!general && (exp?.IdExperienciaLaboral || exp?.id)) {
+        try {
+          const res = await GetObservacionesExperienciaLaboral(exp.IdExperienciaLaboral || exp.id);
+          if (res.ok) observacion = String((await res.json())?.Observaciones || '').trim();
+        } catch (e) { console.error('Error consultando observación histórica:', e); }
       }
+      if (empresa || funciones || observacion) partes.push([
+        `${i + 1}. ${empresa || 'EXPERIENCIA LABORAL'}`,
+        `FUNCIONES: ${funciones || 'NO REGISTRA'}`,
+        ...(!general && observacion ? [`OBSERVACIONES EXPERIENCIA LABORAL: ${observacion}`] : []),
+      ].join('<br>'));
     }
+    if (general) partes.push(`CONCEPTO FINAL DE LAS REFERENCIAS:<br>${general}`);
+    const observacionExperiencia = partes.join('<br><br>');
 
     const empresaEntrevista = Number(
       idEmpresaContratante ?? aspirante?.IdEmpresaContratante ?? aspirante?.idEmpresaContratante
@@ -489,7 +469,7 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
         (['', 'SIN DEFINIR', 'PRIMARIA', 'SECUNDARIA', 'BACHILLERATO', 'TÉCNICO', 'TECNOLÓGICO', 'UNIVERSITARIO', 'ESPECIALIZACIÓN', 'DOCTORADO'][Number(aspirante?.IdNivelEducativo)] ||
           aspirante?.nivelEducativo?.Descripcion || aspirante?.descripcionNivelEducativo || '').toUpperCase(),
         contextoAcademico,
-      ].filter(Boolean).join('\n'),
+      ].filter(Boolean).join('<br>'),
 
       EXPERIENCIA: (observacionExperiencia || '').toUpperCase(),
 
@@ -643,6 +623,11 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       setErrorMsg('Debe diligenciar y guardar la descripción académica en Formación y Educación antes de guardar la entrevista.');
       return;
     }
+    const contextoLaboral = String(aspirante?.ContextoLaboralSeleccion || '').trim();
+    if (!contextoLaboral) {
+      setErrorMsg('Debe guardar el concepto final de las referencias en Referencias.');
+      return;
+    }
     const idVinculacionLaboral = getIdVinculacionLaboral();
     if (!idVinculacionLaboral) {
       setErrorMsg('No se encontró el ciclo laboral actual. Vuelva a abrir el candidato.');
@@ -701,10 +686,11 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
           const resultado = await consulta.json();
           const guardada = resultado?.data;
           if (!consulta.ok || String(guardada?.IdVinculacionLaboral) !== String(idVinculacionLaboral) ||
-              String(guardada?.ContextoAcademicoSeleccion || '').trim() !== contextoAcademico) {
-            throw new Error('La descripción académica guardada no coincide con la información actual. Vuelva a abrir el candidato antes de generar el PDF.');
+              String(guardada?.ContextoAcademicoSeleccion || '').trim() !== contextoAcademico ||
+              String(guardada?.ContextoLaboralSeleccion || '').trim() !== contextoLaboral) {
+            throw new Error('El contexto académico o laboral guardado no coincide con la información actual. Vuelva a abrir el candidato antes de generar el PDF.');
           }
-          await generarYAdjuntarPdfEntrevista(idRegistro, fechaRespuesta, guardada.ContextoAcademicoSeleccion);
+          await generarYAdjuntarPdfEntrevista(idRegistro, fechaRespuesta, guardada.ContextoAcademicoSeleccion, guardada.ContextoLaboralSeleccion);
         } catch (errorAdjunto) {
           console.error('Error generando o adjuntando PDF de entrevista:', errorAdjunto);
           errorPdfAdjunto =
@@ -724,6 +710,7 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
           onSave({
             ...formData,
             ContextoAcademicoSeleccion: contextoAcademico,
+            ContextoLaboralSeleccion: contextoLaboral,
             ...(idVinculacionLaboral
               ? { IdVinculacionLaboral: Number(idVinculacionLaboral) }
               : {}),

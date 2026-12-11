@@ -164,7 +164,6 @@
                 <label>@EXPERIENCIA</label><br>
                 <label class="bold">Ha trabajado en ALP?</label>: @HA_TRABAJADO_EN_ALP<br>
                 <label class="bold">Validación AM</label>: @VALIDACION_AM<br>
-                <label>EPS:</label> @EPS<br>
                 <br>
                 <label class="bold">Aspecto Personal:</label><br>
                     <p style="margin-left:20px">- Fortalezas: @FORTALEZAS</p><br>
