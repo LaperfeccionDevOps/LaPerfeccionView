@@ -704,7 +704,14 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
     setDetalleCiclos(null);
     setLoadingAspiranteDetalle(true);
 
+    let temporizadorCarga;
     const fetchAspiranteDetalle = async () => {
+      temporizadorCarga = setTimeout(() => {
+        if (!vigente) return;
+        vigente = false;
+        setErrorCargaDetalle('La consulta tardó demasiado. Cierre y vuelva a abrir el detalle.');
+        setLoadingAspiranteDetalle(false);
+      }, 45000);
       try {
         const consultaCiclos = getAspirantePorCiclos(aspirante.id).catch(error => ({ error }));
         const response = await getAspirante(aspirante.id);
@@ -719,6 +726,7 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
           nombres: persona.Nombres || '', apellidos: persona.Apellidos || '',
           email: persona.Email || '', telefono: persona.Celular || '',
           fechaNacimiento: persona.FechaNacimiento || '', fechaExpedicion: persona.FechaExpedicion || '',
+          seleccion: { ...prev.seleccion, fechaExpedicion: persona.FechaExpedicion || '' },
           lugarExpedicion: persona.LugarExpedicion || '',
           direccion: persona.datos_adicionales?.[0]?.Direccion || '',
           IdLugarNacimiento: persona.IdLugarNacimiento || '',
@@ -820,7 +828,10 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
            : getDocumentacionIngreso(aspirante.id, opciones);
          const consultaSeguridad = esReintegroActual
            ? obtenerDocumentoSeguridadBase64PorVinculacion(aspirante.id, idVinculacionActual)
-           : getDocumentosSeguridad(aspirante.id);
+           : getDocumentosSeguridad(aspirante.id, { incluir_contenido: false }).then(respuesta => {
+               if (!Array.isArray(respuesta?.data)) throw new Error('Respuesta de seguridad inválida');
+               return { ...respuesta, data: respuesta.data.map(doc => ({ ...doc, _seguridadLiviano: true, _idRegistroSeguridad: aspirante.id })) };
+             });
           // Algunos servicios convierten el error HTTP en Error(message) sin response.
           const ausenciaEsperada = (error, mensaje) => {
             const status = error?.response?.status ?? error?.status ?? error?.statusCode;
@@ -1060,6 +1071,7 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
          if (vigente) setErrorCargaDetalle('No fue posible completar la consulta. Cierre y vuelva a abrir el detalle.');
          console.error('Error al obtener detalle de aspirante:', error);
          } finally {
+         clearTimeout(temporizadorCarga);
          if (vigente) {
          setIsAddingRefLab(false);
          setIndexValidacionExperiencia(null);
@@ -1070,7 +1082,7 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
       };
 
     fetchAspiranteDetalle();
-    return () => { vigente = false; };
+    return () => { vigente = false; clearTimeout(temporizadorCarga); };
   }, [aspirante?.id, isOpen]);
 
   // ✅ (CAMBIO) Guarda aspiranteDetalle cuando formData ya está actualizado (no al abrir)
@@ -1122,6 +1134,14 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
       : await getDocumentacionIngreso(doc._idRegistroIngreso, opciones);
     const completo = respuesta?.data?.find(d => String(d.IdDocumento) === String(doc.IdDocumento));
     if (!completo?.DocumentoBase64) throw new Error('El documento ya no está disponible. Vuelva a abrir el detalle.');
+    return { ...doc, ...completo };
+  };
+
+  const cargarContenidoSeguridad = async (doc) => {
+    if (!doc?._seguridadLiviano || doc.DocumentoBase64 || doc.DocumentoCargado) return doc;
+    const respuesta = await getDocumentosSeguridad(doc._idRegistroSeguridad, { incluir_contenido: true, id_documento: doc.IdDocumento });
+    const completo = respuesta?.data?.find(d => String(d.IdDocumento) === String(doc.IdDocumento));
+    if (!completo?.DocumentoBase64) throw new Error('El documento de seguridad ya no está disponible.');
     return { ...doc, ...completo };
   };
 
@@ -1331,7 +1351,7 @@ const handleDescargarReferencia = async (ref) => {
       Array.isArray(formData?.documentosSeguridad)
         ? formData.documentosSeguridad.find((doc) =>
             String(doc?.IdTipoDocumentacion) === '73' &&
-            Boolean(doc?.DocumentoBase64 || doc?.DocumentoCargado)
+            Boolean(doc?.DocumentoBase64 || doc?.DocumentoCargado || (doc?._seguridadLiviano && doc.IdDocumento))
           )
         : null;
 
@@ -1461,36 +1481,40 @@ const handleDescargarReferencia = async (ref) => {
       }
     };
 
-   const handleVerDocumentoSeguridad = (doc) => {
-   try {
-      if (!doc || !(doc.DocumentoBase64 || doc.DocumentoCargado)) {
-         alert('No se encontró el documento para visualizar.');
-         return;
+   const handleVerDocumentoSeguridad = async (doc) => {
+      let ventana = null;
+      let blobUrl = null;
+      try {
+         ventana = window.open('about:blank', '_blank');
+         if (!ventana) throw new Error('Permita las ventanas emergentes para visualizar el documento.');
+         ventana.opener = null;
+         doc = await cargarContenidoIngreso(doc);
+         doc = await cargarContenidoSeguridad(doc);
+         const contenidoOriginal = String(doc?.DocumentoBase64 || doc?.DocumentoCargado || '').trim();
+         const tieneDataUri = contenidoOriginal.startsWith('data:');
+         const mimeDesdeDataUri = tieneDataUri
+            ? (contenidoOriginal.match(/^data:([^;,]+)[;,]/i)?.[1] || '')
+            : '';
+         const mimeType = mimeDesdeDataUri || doc?.Formato || 'application/pdf';
+         const base64Limpio = tieneDataUri
+            ? contenidoOriginal.substring(contenidoOriginal.indexOf(',') + 1)
+            : contenidoOriginal;
+         if (!base64Limpio) throw new Error('El documento no contiene Base64 válido.');
+         const byteCharacters = atob(base64Limpio);
+         const byteNumbers = new Uint8Array(byteCharacters.length);
+         for (let i = 0; i < byteCharacters.length; i++) {
+            byteNumbers[i] = byteCharacters.charCodeAt(i);
+         }
+         blobUrl = URL.createObjectURL(new Blob([byteNumbers], { type: mimeType }));
+         if (ventana.closed) throw new Error('La pestaña de visualización fue cerrada.');
+         ventana.location.replace(blobUrl);
+         setTimeout(() => URL.revokeObjectURL(blobUrl), 300000);
+      } catch (error) {
+         if (ventana && !ventana.closed) ventana.close();
+         if (blobUrl) URL.revokeObjectURL(blobUrl);
+         console.error('Error al visualizar documento de seguridad:', error);
+         alert('No fue posible visualizar el documento. ' + (error?.message || ''));
       }
-
-      const formato = doc.Formato || 'application/pdf';
-      let base64 = doc.DocumentoBase64 || doc.DocumentoCargado || '';
-
-      if (base64.startsWith('data:')) {
-         base64 = base64.split(',')[1];
-      }
-
-      const byteCharacters = atob(base64);
-      const byteNumbers = new Array(byteCharacters.length);
-
-      for (let i = 0; i < byteCharacters.length; i++) {
-         byteNumbers[i] = byteCharacters.charCodeAt(i);
-      }
-
-      const byteArray = new Uint8Array(byteNumbers);
-      const blob = new Blob([byteArray], { type: formato });
-      const blobUrl = URL.createObjectURL(blob);
-
-      window.open(blobUrl, '_blank', 'noopener,noreferrer');
-   } catch (error) {
-      console.error('Error al visualizar documento de seguridad:', error);
-      alert('No fue posible visualizar el documento.');
-   }
    };
 
 
@@ -3667,6 +3691,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
   const descargarDocumento = async (doc) => {
     try {
       doc = await cargarContenidoIngreso(doc);
+      doc = await cargarContenidoSeguridad(doc);
       if (!doc?.DocumentoBase64) {
         console.error('No se recibió contenido para descargar el documento.');
         return;
@@ -5803,7 +5828,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                                           ? formData.documentosSeguridad.find(d => String(d.IdTipoDocumentacion) === String(seguridadDoc.id))
                                           : null;
                                           const hasFile = isTratamientoDatos
-                                            ? !!(foundDoc?.DocumentoBase64 || foundDoc?.DocumentoCargado)
+                                            ? !!(foundDoc?.DocumentoBase64 || foundDoc?.DocumentoCargado || (foundDoc?._seguridadLiviano && foundDoc.IdDocumento))
                                             : !!foundDoc;
                                           let accept = '.pdf,image/*';
                                           return (
