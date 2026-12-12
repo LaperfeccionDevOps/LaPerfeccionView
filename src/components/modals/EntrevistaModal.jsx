@@ -69,7 +69,7 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
     validacionMinSalud: 'Si',
     antecedentesMedicos: '',
     idEps: '',
-    haTrabajado: 'No',
+    haTrabajado: '',
     detalleAccidente: '',
 
     // ✅ NUEVO (SIN TOCAR LO DEMÁS): Patologías / Enfermedades
@@ -483,7 +483,6 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
             : (aspirante?.datosSeleccion?.HaTrabajadoAntesEnLaEmpresa || ''),
 
       VALIDACION_AM: (
-        aspirante?.AntecedentesMedicos ||
         aspirante?.datosSeleccion?.AntecedentesMedicos ||
         ''
       ).toUpperCase(),
@@ -609,6 +608,10 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       return;
     }
 
+    if (!String(aspirante?.datosSeleccion?.AntecedentesMedicos ?? '').trim() || typeof aspirante?.datosSeleccion?.HaTrabajadoAntesEnLaEmpresa !== 'boolean') {
+      setErrorMsg('Complete y guarde Antecedentes médicos y ¿Ha trabajado antes en la empresa? en Datos Personales.');
+      return;
+    }
     const contextoFamiliar = String(formData.observacionesNucleoFamiliar || '').trim();
     if (!contextoFamiliar) {
       setErrorMsg('Debe diligenciar y guardar el contexto del núcleo familiar antes de guardar la entrevista.');
