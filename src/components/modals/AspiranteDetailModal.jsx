@@ -1798,8 +1798,6 @@ const campos = {
   AREAS_DE_MEJORA: (entrevistaBase?.AreasDeMejora || '').toUpperCase(),
   PRUEBA_FISICA: (
     entrevistaBase?.ConceptoFinalPruebaFisica ||
-    entrevistaBase?.ConceptoFinalSeleccion ||
-    entrevistaBase?.ConceptoFinalS ||
     ''
   ).toUpperCase(),
   CONCEPTO_FINAL: (

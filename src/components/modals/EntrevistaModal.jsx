@@ -383,7 +383,9 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       estudiaActualmente: aspirante.formacion?.estudiaActualmente || prev.estudiaActualmente || 'No',
       fortalezas: entrevistaBase?.Fortalezas || prev.fortalezas || '',
       areasDeMejora: entrevistaBase?.AreasDeMejora || prev.areasDeMejora || '',
-      conceptoFinalPruebaSeleccion: entrevistaBase?.ConceptoFinalSeleccion || prev.conceptoFinalPruebaSeleccion || '',
+      conceptoFinalPruebaSeleccion: ['APROBADO', 'RECHAZADO'].includes(String(entrevistaBase?.ConceptoFinalSeleccion || entrevistaBase?.ConceptoFinalS || '').trim().toUpperCase())
+        ? String(entrevistaBase?.ConceptoFinalSeleccion || entrevistaBase?.ConceptoFinalS).trim().toUpperCase() : '',
+      conceptoFinalPruebaFisica: String(entrevistaBase?.ConceptoFinalPruebaFisica || '').trim().toUpperCase(),
       observacionesFinales: entrevistaBase?.ObservacionesFinales || prev.observacionesFinales || '',
       observacionesNucleoFamiliar:
         aspirante?.observacionesNucleFamiliarEntrevista ||
@@ -496,13 +498,7 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       FORTALEZAS: (formData?.fortalezas || '').toUpperCase(),
       AREAS_DE_MEJORA: (formData?.areasDeMejora || '').toUpperCase(),
 
-      PRUEBA_FISICA: (
-        formData?.conceptoFinalPruebaFisica ||
-        aspirante?.entrevista?.[0]?.ConceptoFinalPruebaFisica ||
-        aspirante?.entrevista?.ConceptoFinalPruebaFisica ||
-        formData?.conceptoFinalPruebaSeleccion ||
-        ''
-      ).toUpperCase(),
+      PRUEBA_FISICA: (formData.conceptoFinalPruebaFisica || '').toUpperCase(),
 
       CONCEPTO_FINAL: (
         formData?.conceptoFinalPruebaSeleccion ||
@@ -634,6 +630,16 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       return;
     }
 
+    if (!['APROBADO', 'RECHAZADO'].includes(formData.conceptoFinalPruebaSeleccion)) {
+      setErrorMsg('Seleccione el concepto del proceso de selección antes de guardar la entrevista.');
+      return;
+    }
+
+    if (!['APROBADO', 'RECHAZADO'].includes(formData.conceptoFinalPruebaFisica)) {
+      setErrorMsg('Seleccione el concepto de prueba física antes de guardar la entrevista.');
+      return;
+    }
+
     const payload = {
       IdRegistroPerso: Number(idRegistro),
       ...(idVinculacionLaboral
@@ -646,6 +652,7 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       Fortalezas: formData.fortalezas || null,
       AreasDeMejora: formData.areasDeMejora || null,
       ConceptoFinalS: formData.conceptoFinalPruebaSeleccion || null,
+      ConceptoFinalPruebaFisica: formData.conceptoFinalPruebaFisica,
       ObservacionesF: formData.observacionesFinales || null,
       EntrevistadorPo: formData.entrevistadoPor || null,
       FechaActualizacion: formData.fechaActualizacion || null,
@@ -690,6 +697,9 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
               String(guardada?.ContextoLaboralSeleccion || '').trim() !== contextoLaboral) {
             throw new Error('El contexto académico o laboral guardado no coincide con la información actual. Vuelva a abrir el candidato antes de generar el PDF.');
           }
+          if (guardada?.ConceptoFinalPruebaFisica !== formData.conceptoFinalPruebaFisica) {
+            throw new Error("El concepto de prueba física guardado no coincide. Vuelva a abrir la entrevista.");
+          }
           await generarYAdjuntarPdfEntrevista(idRegistro, fechaRespuesta, guardada.ContextoAcademicoSeleccion, guardada.ContextoLaboralSeleccion);
         } catch (errorAdjunto) {
           console.error('Error generando o adjuntando PDF de entrevista:', errorAdjunto);
@@ -717,6 +727,7 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
             FechaCreacion: data?.FechaCreacion || data?.fechaCreacion || fechaRespuesta,
             FechaActualizacion: fechaRespuesta,
             ConceptoFinalSeleccion: formData.conceptoFinalPruebaSeleccion || '',
+            ConceptoFinalPruebaFisica: formData.conceptoFinalPruebaFisica,
             EntrevistadorPor: formData.entrevistadoPor || '',
             Fortalezas: formData.fortalezas || '',
             AreasDeMejora: formData.areasDeMejora || '',
@@ -960,7 +971,18 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
                     <SelectContent>
                       <SelectItem value="APROBADO">APROBADO</SelectItem>
                       <SelectItem value="RECHAZADO">RECHAZADO</SelectItem>
-                      <SelectItem value="SEGUNDA OPCION">SEGUNDA OPCION</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-2">
+                  <Label>Concepto Prueba Física *</Label>
+                  <Select value={formData.conceptoFinalPruebaFisica}
+                    onValueChange={(v) => handleChange('conceptoFinalPruebaFisica', v)}>
+                    <SelectTrigger><SelectValue placeholder="Seleccionar" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="APROBADO">APROBADO</SelectItem>
+                      <SelectItem value="RECHAZADO">RECHAZADO</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
