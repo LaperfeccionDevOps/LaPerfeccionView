@@ -66,7 +66,7 @@ import { DescargarDocumentoPdf } from '../../services/descargarDocumento';
 import { getAsignacionCargoCliente } from '../../services/asignacionCargoClienteServiceApi';
 import { listarClientes as listarClientesApi, crearCliente as crearClienteApi } from '../../services/clientesServiceApi';
 import { crearCargo as crearCargoApi } from '../../services/cargosServiceApi';
-import { GetObservacionesExperienciaLaboral } from "../../services/experiencia_laboral";
+import { GetObservacionesExperienciaLaboral, GetContextoLaboralSeleccion, GuardarContextoLaboralSeleccion } from "../../services/experiencia_laboral";
 
 
 // Requisitos obligatorios para adjuntar documentos
@@ -498,6 +498,7 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
   // Estado para loader al abrir modal
   const [loadingAspiranteDetalle, setLoadingAspiranteDetalle] = useState(false);
   const [detalleListoId, setDetalleListoId] = useState(null);
+  const [revisionDetalle, setRevisionDetalle] = useState(0);
   const [errorCargaDetalle, setErrorCargaDetalle] = useState(null);
   const [listaCargo, setListaCargo] = useState([]);
   const [concepto, setconcepto] = useState(null);
@@ -609,6 +610,23 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
   const tratamientoDatosEnProceso = useRef(false);
   const [observacionNucleoOriginal, setObservacionNucleoOriginal] = useState('');
   const [activeTab, setActiveTab] = useState('personal');
+  const datosPersonalesGuardados = useRef(null);
+  const [campoPersonalPendiente, setCampoPersonalPendiente] = useState(null);
+  useEffect(() => {
+    if (activeTab !== 'personal' || !campoPersonalPendiente) return;
+    const timer = setTimeout(() => {
+      const el = document.getElementById(campoPersonalPendiente);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el?.focus({ preventScroll: true });
+      setCampoPersonalPendiente(null);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [activeTab, campoPersonalPendiente]);
+  const [alertaContexto, setAlertaContexto] = useState(null);
+  const [laboral, setLaboral] = useState({ id: null, ciclo: null, texto: '', guardado: '', cargando: true });
+  const [guardandoLaboral, setGuardandoLaboral] = useState(false);
+  const [academico, setAcademico] = useState({ id: null, ciclo: null, texto: '', guardado: '', cargando: true });
+  const [guardandoAcademico, setGuardandoAcademico] = useState(false);
   const [lugarNacimiento, setLugarNacimiento] = useState([]);
 
   // Separación de información por ciclo laboral.
@@ -693,13 +711,21 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
 
     let vigente = true;
     setDetalleListoId(null);
+    datosPersonalesGuardados.current = null;
     setActiveTab('personal');
     setFormData(initialFormData);
     setErrorCargaDetalle(null);
     setDetalleCiclos(null);
     setLoadingAspiranteDetalle(true);
 
+    let temporizadorCarga;
     const fetchAspiranteDetalle = async () => {
+      temporizadorCarga = setTimeout(() => {
+        if (!vigente) return;
+        vigente = false;
+        setErrorCargaDetalle('La consulta tardó demasiado. Cierre y vuelva a abrir el detalle.');
+        setLoadingAspiranteDetalle(false);
+      }, 45000);
       try {
         // Sincronizar antes de consultar entrevistas, referencias y documentos.
         if (token) {
@@ -733,6 +759,7 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
           nombres: persona.Nombres || '', apellidos: persona.Apellidos || '',
           email: persona.Email || '', telefono: persona.Celular || '',
           fechaNacimiento: persona.FechaNacimiento || '', fechaExpedicion: persona.FechaExpedicion || '',
+          seleccion: { ...prev.seleccion, fechaExpedicion: persona.FechaExpedicion || '' },
           lugarExpedicion: persona.LugarExpedicion || '',
           direccion: persona.datos_adicionales?.[0]?.Direccion || '',
           IdLugarNacimiento: persona.IdLugarNacimiento || '',
@@ -834,7 +861,10 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
            : getDocumentacionIngreso(aspirante.id, opciones);
          const consultaSeguridad = esReintegroActual
            ? obtenerDocumentoSeguridadBase64PorVinculacion(aspirante.id, idVinculacionActual)
-           : getDocumentosSeguridad(aspirante.id);
+           : getDocumentosSeguridad(aspirante.id, { incluir_contenido: false }).then(respuesta => {
+               if (!Array.isArray(respuesta?.data)) throw new Error('Respuesta de seguridad inválida');
+               return { ...respuesta, data: respuesta.data.map(doc => ({ ...doc, _seguridadLiviano: true, _idRegistroSeguridad: aspirante.id })) };
+             });
           // Algunos servicios convierten el error HTTP en Error(message) sin response.
           const ausenciaEsperada = (error, mensaje) => {
             const status = error?.response?.status ?? error?.status ?? error?.statusCode;
@@ -927,7 +957,19 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
 
           const da0 = fila?.datos_adicionales?.[0] || {};
           const gs = da0?.grupo_sanguineo?.Descripcion || '';
-          const ds0 = fila?.datos_seleccion?.[0] || {};
+          let ds0 = {};
+          try {
+            const respuestaDS = await axios.get(`${API_BASE}/datos-seleccion/${fila.IdRegistroPersonal ?? aspirante.id}`, { headers: authHeaders });
+            ds0 = respuestaDS.data || {};
+          } catch (error) {
+            if (error.response?.status !== 404) {
+              toast({ title: 'No se pudieron consultar los datos personales', description: 'Vuelva a abrir el candidato antes de guardar.', variant: 'destructive' });
+              ds0 = { errorConsulta: true };
+            }
+          }
+          if (!vigente) return;
+          ds0 = { ...ds0, IdVinculacionLaboral: ds0.IdVinculacionLaboral ?? null, TipoCargo: String(ds0.TipoCargo ?? ''), FechaProceso: ds0.FechaProceso || new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date()).filter(p => p.type !== 'literal').sort((a,b) => ['year','month','day'].indexOf(a.type)-['year','month','day'].indexOf(b.type)).map(p => p.value).join('-') };
+          datosPersonalesGuardados.current = { id: String(fila?.IdRegistroPersonal ?? aspirante.id), antecedentes: String(ds0.AntecedentesMedicos ?? '').trim(), respuesta: ds0.HaTrabajadoAntesEnLaEmpresa, tipo: ds0.TipoCargo, ciclo: ds0.IdVinculacionLaboral };
 
           const usarSeparacionCiclos = esReintegroActual;
 
@@ -1059,7 +1101,8 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
             datosSeleccion: ds0,
 
             descripcionEps: fila?.tipo_eps?.Descripcion || '',
-            CuantosHijos: fila?.CuantosHijos || '',
+            TieneHijos: fila?.TieneHijos ?? null,
+            CuantosHijos: fila?.TieneHijos === false ? 0 : (fila?.CuantosHijos ?? ''),
             IdLugarNacimiento: fila?.IdLugarNacimiento || '',
             IdTipoEps: fila?.IdTipoEps || '',
             IdTipoEstadoFormacion: fila?.IdTipoEstadoFormacion || '',
@@ -1074,6 +1117,7 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
          if (vigente) setErrorCargaDetalle('No fue posible completar la consulta. Cierre y vuelva a abrir el detalle.');
          console.error('Error al obtener detalle de aspirante:', error);
          } finally {
+         clearTimeout(temporizadorCarga);
          if (vigente) {
          setIsAddingRefLab(false);
          setIndexValidacionExperiencia(null);
@@ -1084,8 +1128,8 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
       };
 
     fetchAspiranteDetalle();
-    return () => { vigente = false; };
-  }, [aspirante?.id, isOpen]);
+    return () => { vigente = false; clearTimeout(temporizadorCarga); };
+  }, [aspirante?.id, isOpen, revisionDetalle]);
 
   // ✅ (CAMBIO) Guarda aspiranteDetalle cuando formData ya está actualizado (no al abrir)
   useEffect(() => {
@@ -1136,6 +1180,14 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
       : await getDocumentacionIngreso(doc._idRegistroIngreso, opciones);
     const completo = respuesta?.data?.find(d => String(d.IdDocumento) === String(doc.IdDocumento));
     if (!completo?.DocumentoBase64) throw new Error('El documento ya no está disponible. Vuelva a abrir el detalle.');
+    return { ...doc, ...completo };
+  };
+
+  const cargarContenidoSeguridad = async (doc) => {
+    if (!doc?._seguridadLiviano || doc.DocumentoBase64 || doc.DocumentoCargado) return doc;
+    const respuesta = await getDocumentosSeguridad(doc._idRegistroSeguridad, { incluir_contenido: true, id_documento: doc.IdDocumento });
+    const completo = respuesta?.data?.find(d => String(d.IdDocumento) === String(doc.IdDocumento));
+    if (!completo?.DocumentoBase64) throw new Error('El documento de seguridad ya no está disponible.');
     return { ...doc, ...completo };
   };
 
@@ -1345,7 +1397,7 @@ const handleDescargarReferencia = async (ref) => {
       Array.isArray(formData?.documentosSeguridad)
         ? formData.documentosSeguridad.find((doc) =>
             String(doc?.IdTipoDocumentacion) === '73' &&
-            Boolean(doc?.DocumentoBase64 || doc?.DocumentoCargado)
+            Boolean(doc?.DocumentoBase64 || doc?.DocumentoCargado || (doc?._seguridadLiviano && doc.IdDocumento))
           )
         : null;
 
@@ -1475,36 +1527,40 @@ const handleDescargarReferencia = async (ref) => {
       }
     };
 
-   const handleVerDocumentoSeguridad = (doc) => {
-   try {
-      if (!doc || !(doc.DocumentoBase64 || doc.DocumentoCargado)) {
-         alert('No se encontró el documento para visualizar.');
-         return;
+   const handleVerDocumentoSeguridad = async (doc) => {
+      let ventana = null;
+      let blobUrl = null;
+      try {
+         ventana = window.open('about:blank', '_blank');
+         if (!ventana) throw new Error('Permita las ventanas emergentes para visualizar el documento.');
+         ventana.opener = null;
+         doc = await cargarContenidoIngreso(doc);
+         doc = await cargarContenidoSeguridad(doc);
+         const contenidoOriginal = String(doc?.DocumentoBase64 || doc?.DocumentoCargado || '').trim();
+         const tieneDataUri = contenidoOriginal.startsWith('data:');
+         const mimeDesdeDataUri = tieneDataUri
+            ? (contenidoOriginal.match(/^data:([^;,]+)[;,]/i)?.[1] || '')
+            : '';
+         const mimeType = mimeDesdeDataUri || doc?.Formato || 'application/pdf';
+         const base64Limpio = tieneDataUri
+            ? contenidoOriginal.substring(contenidoOriginal.indexOf(',') + 1)
+            : contenidoOriginal;
+         if (!base64Limpio) throw new Error('El documento no contiene Base64 válido.');
+         const byteCharacters = atob(base64Limpio);
+         const byteNumbers = new Uint8Array(byteCharacters.length);
+         for (let i = 0; i < byteCharacters.length; i++) {
+            byteNumbers[i] = byteCharacters.charCodeAt(i);
+         }
+         blobUrl = URL.createObjectURL(new Blob([byteNumbers], { type: mimeType }));
+         if (ventana.closed) throw new Error('La pestaña de visualización fue cerrada.');
+         ventana.location.replace(blobUrl);
+         setTimeout(() => URL.revokeObjectURL(blobUrl), 300000);
+      } catch (error) {
+         if (ventana && !ventana.closed) ventana.close();
+         if (blobUrl) URL.revokeObjectURL(blobUrl);
+         console.error('Error al visualizar documento de seguridad:', error);
+         alert('No fue posible visualizar el documento. ' + (error?.message || ''));
       }
-
-      const formato = doc.Formato || 'application/pdf';
-      let base64 = doc.DocumentoBase64 || doc.DocumentoCargado || '';
-
-      if (base64.startsWith('data:')) {
-         base64 = base64.split(',')[1];
-      }
-
-      const byteCharacters = atob(base64);
-      const byteNumbers = new Array(byteCharacters.length);
-
-      for (let i = 0; i < byteCharacters.length; i++) {
-         byteNumbers[i] = byteCharacters.charCodeAt(i);
-      }
-
-      const byteArray = new Uint8Array(byteNumbers);
-      const blob = new Blob([byteArray], { type: formato });
-      const blobUrl = URL.createObjectURL(blob);
-
-      window.open(blobUrl, '_blank', 'noopener,noreferrer');
-   } catch (error) {
-      console.error('Error al visualizar documento de seguridad:', error);
-      alert('No fue posible visualizar el documento.');
-   }
    };
 
 
@@ -1669,16 +1725,19 @@ setreEps(epsTexto);
       EPS?.find((e) => String(e.key) === String(formData?.IdTipoEps))?.value || '';
 
   const handleDescargarEntrevista = async () => {
+    if (!validarDatosPersonalesEntrevista()) return;
 
   const entrevistaBase = Array.isArray(formData?.entrevista)
   ? (formData.entrevista[0] || {})
   : (formData?.entrevista || {});
 
+   const contextoLaboralPdf = String(entrevistaBase?.ContextoLaboralSeleccion || '').trim();
    const experienciasValidas = Array.isArray(formData?.experienciaLaboral)
-  ? formData.experienciaLaboral.slice(0, 2)
+  ? formData.experienciaLaboral
   : [];
 
 let observacionExperiencia = '';
+const contextoLaboralEntrevista = String(entrevistaBase?.ContextoLaboralSeleccion || '').trim();
 
 if (experienciasValidas.length > 0) {
   try {
@@ -1708,7 +1767,7 @@ if (experienciasValidas.length > 0) {
 
       let observacion = '';
 
-      if (idExp) {
+      if (idExp && !contextoLaboralEntrevista) {
         const resObs = await GetObservacionesExperienciaLaboral(idExp);
 
         if (resObs?.ok) {
@@ -1750,6 +1809,10 @@ if (experienciasValidas.length > 0) {
   }
 }
 
+if (contextoLaboralPdf) {
+  observacionExperiencia = [observacionExperiencia, `CONCEPTO FINAL DE LAS REFERENCIAS:<br>${contextoLaboralPdf}`].filter(Boolean).join('<br><br>');
+}
+
 console.log('observacionExperiencia final:', observacionExperiencia);
 const idEmpresaEntrevista = empresaContratanteActual?.IdEmpresaContratante ?? formData?.IdEmpresaContratante ?? null;
 // El backend resuelve el logo según la empresa confirmada; sin empresa, no imprime logo.
@@ -1759,14 +1822,14 @@ const campos = {
   BARRIO: (formData?.datosAdicionales?.[0]?.Barrio || '').toUpperCase(),
   LOCALIDAD: formData?.datosAdicionales?.[0]?.localidad?.Nombre || '',
   CARGO: formData?.asignacionCargo?.CargoNombre || '',
-  NUCLEO_FAMILIAR: (formData?.observacionesNucleFamiliarEntrevista || '').toUpperCase(),
-  HIJOS: formData?.CuantosHijos || '',
+  NUCLEO_FAMILIAR: String(observacionNucleoOriginal || '').trim().toUpperCase(),
+  HIJOS: String(formData?.CuantosHijos ?? ''),
   EDAD: calcularEdad(formData?.fechaNacimiento),
   ESTADO_CIVIL: formData?.estadoCivil || '',
   ESTUDIA: formData?.estudiaActualmente || '',
   CELULAR: formData?.celular || '',
   EVALUADOR: (entrevistaBase?.EntrevistadorPor || '').toUpperCase(),
-  ASPECTOS_ACADEMICOS: (formData?.nivelEducativo?.Descripcion || '').toUpperCase(),
+  ASPECTOS_ACADEMICOS: [(getNivelEducativoLabel(formData.IdNivelEducativo) || formData?.nivelEducativo?.Descripcion || '').toUpperCase(), entrevistaBase?.ContextoAcademicoSeleccion || ''].filter(Boolean).join('<br>'),
   EXPERIENCIA: (observacionExperiencia || '').toUpperCase(),
   HA_TRABAJADO_EN_ALP: (
     formData?.datosSeleccion?.HaTrabajadoAntesEnLaEmpresa === true
@@ -1775,14 +1838,12 @@ const campos = {
         ? 'NO'
         : (formData?.datosSeleccion?.HaTrabajadoAntesEnLaEmpresa || '')
   ),
-  VALIDACION_AM: (formData?.AntecedentesMedicos || '').toUpperCase(),
+  VALIDACION_AM: String(formData?.datosSeleccion?.AntecedentesMedicos ?? '').trim().toUpperCase(),
   EPS: epsTexto || '',
   FORTALEZAS: (entrevistaBase?.Fortalezas || '').toUpperCase(),
   AREAS_DE_MEJORA: (entrevistaBase?.AreasDeMejora || '').toUpperCase(),
   PRUEBA_FISICA: (
     entrevistaBase?.ConceptoFinalPruebaFisica ||
-    entrevistaBase?.ConceptoFinalSeleccion ||
-    entrevistaBase?.ConceptoFinalS ||
     ''
   ).toUpperCase(),
   CONCEPTO_FINAL: (
@@ -1837,6 +1898,51 @@ console.log('campos completos:', campos);
 
   const token = localStorage.getItem('access_token') || localStorage.getItem('token') || '';
   const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+
+  useEffect(() => {
+    let vigente = true;
+    const id = aspirante?.id;
+    setAcademico({ id, ciclo: null, texto: '', guardado: '', cargando: true });
+    if (!isOpen || !id || String(detalleListoId) !== String(id)) return;
+    axios.get(`${API_BASE}/candidatos/${id}/formacion-educacion/seleccion`, { headers: authHeaders })
+      .then(({ data }) => {
+        if (!vigente) return;
+        const texto = data.ContextoAcademicoSeleccion || '';
+        setAcademico({ id, ciclo: data.IdVinculacionLaboral, texto, guardado: texto, cargando: false });
+      })
+      .catch(() => { if (vigente) setAcademico({ id, ciclo: null, texto: '', guardado: '', cargando: false, error: true }); });
+    return () => { vigente = false; };
+  }, [isOpen, aspirante?.id, formData.IdVinculacionLaboral, detalleListoId, revisionDetalle]);
+
+  useEffect(() => {
+    let vigente = true;
+    const id = aspirante?.id;
+    setLaboral({ id, ciclo: null, texto: '', guardado: '', cargando: true });
+    if (!isOpen || !id || String(detalleListoId) !== String(id)) return;
+    GetContextoLaboralSeleccion(id).then(async res => {
+      if (!res.ok) throw new Error('No se pudo consultar el contexto laboral');
+      const data = await res.json();
+      if (vigente) setLaboral({ id, ciclo: data.IdVinculacionLaboral, texto: data.ContextoLaboralSeleccion || '', guardado: data.ContextoLaboralSeleccion || '', cargando: false });
+    }).catch(() => { if (vigente) setLaboral({ id, ciclo: null, texto: '', guardado: '', cargando: false, error: true }); });
+    return () => { vigente = false; };
+  }, [isOpen, aspirante?.id, formData.IdVinculacionLaboral, detalleListoId, revisionDetalle]);
+
+  const guardarContextoLaboral = async () => {
+    const texto = laboral.texto.trim();
+    const alerta = (titulo, mensaje, exito = false) => setAlertaContexto({ titulo, mensaje, exito, tab: 'referencias' });
+    if (!texto) return alerta('Campo obligatorio', 'Diligencie el concepto final de las referencias.');
+    if (laboral.cargando || laboral.error || (laboral.ciclo ?? null) !== (formData.IdVinculacionLaboral ?? null) || String(laboral.id) !== String(formData.IdRegistroPersonal)) return alerta('No se pudo guardar', 'No se encontró el ciclo laboral abierto. Vuelva a abrir el candidato.');
+    if (guardandoLaboral) return;
+    setGuardandoLaboral(true);
+    try {
+      const res = await GuardarContextoLaboralSeleccion(laboral.id, { IdVinculacionLaboral: laboral.ciclo ?? null, ContextoLaboralSeleccion: texto });
+      const data = await res.json();
+      if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'No fue posible guardar el concepto final.');
+      setLaboral(prev => prev.id === laboral.id && prev.ciclo === laboral.ciclo ? { ...prev, guardado: data.ContextoLaboralSeleccion, texto: prev.texto.trim() === texto ? data.ContextoLaboralSeleccion : prev.texto } : prev);
+      alerta('Concepto final guardado correctamente', laboral.ciclo == null ? 'El concepto final quedó guardado antes de asignar empresa.' : 'El concepto final quedó guardado en el ciclo laboral actual.', true);
+    } catch (error) { alerta('No se pudo guardar', error.message); }
+    finally { setGuardandoLaboral(false); }
+  };
 
   const handleGuardarContactoEmergencia = async () => {
   try {
@@ -1919,7 +2025,7 @@ console.log('campos completos:', campos);
         if (up === 'SI' || up === 'SÍ' || up === 'YES' || up === 'TRUE') return 'SI';
         if (up === 'NO' || up === 'FALSE') return 'NO';
       }
-      return v || 'NO';
+      return '';
     };
 
     const fetchDatosProceso = async () => {
@@ -1949,7 +2055,7 @@ console.log('campos completos:', campos);
           })(),
           tipoIntegro: pick(data, ['tipoIntegro', 'tipo_integro'], formData?.seleccion?.tipoIntegro || ''),
           haTrabajadoAntesEmpresa: normalizeSiNo(
-            pick(data, ['haTrabajadoAntesEmpresa', 'ha_trabajado_antes_empresa', 'ha_trabajado_antes_en_la_empresa'], formData?.seleccion?.haTrabajadoAntesEmpresa || 'NO')
+            pick(data, ['haTrabajadoAntesEmpresa', 'ha_trabajado_antes_empresa', 'ha_trabajado_antes_en_la_empresa'], formData?.seleccion?.haTrabajadoAntesEmpresa ?? '')
           ),
           validacionReintegro: {
             cumpleTiempo: !!validacionReintegroFromApi?.cumpleTiempo,
@@ -2102,6 +2208,7 @@ console.log('campos completos:', campos);
       Number(formData.asignacionCargo.Salario) > 0;
 
     if (estadoInt === 24) {
+      if (!validarDatosPersonalesEntrevista() || !validarContextoFamiliarGuardado() || !validarContextoAcademicoGuardado() || !validarContextoLaboralGuardado()) return;
       if (!tieneCargoCompleto || !tieneClienteCompleto || !tieneSalarioCompleto) {
         window.alert(
           'No es posible avanzar a contratación\n\nComplete el cargo, cliente y salario y oprima el botón Guardar en Asignación de Cargo y Cliente. Luego intente avanzar nuevamente.'
@@ -2237,6 +2344,10 @@ console.log('campos completos:', campos);
         ? await response.clone().json().catch(() => null)
         : null;
       const detalle = cuerpoError?.detail || response?.data?.detail || response?.detail;
+      if (estadoInt === 24 && typeof detalle === 'string' && /Guarde nuevamente la entrevista con (las observaciones laborales|el concepto final de las referencias|la descripción académica)/i.test(detalle)) {
+        setAlertaContexto({ titulo: 'Entrevista desactualizada', mensaje: detalle, exito: false, tab: 'entrevista' });
+        return;
+      }
       if (estadoInt === 24 && typeof detalle === 'string' && /cargo, cliente y salario/i.test(detalle)) {
         window.alert('No es posible avanzar a contratación.\n\nComplete el cargo, cliente y salario y oprima el botón Guardar en Asignación de Cargo y Cliente, incluso si los datos ya aparecen diligenciados desde la RQ. Luego intente nuevamente.');
         return;
@@ -2247,6 +2358,10 @@ console.log('campos completos:', campos);
     }
   } catch (error) {
     const detalleError = String(error?.response?.data?.detail || error?.message || '');
+    if (/Guarde nuevamente la entrevista con (las observaciones laborales|el concepto final de las referencias|la descripción académica)/i.test(detalleError)) {
+      setAlertaContexto({ titulo: 'Entrevista desactualizada', mensaje: detalleError, exito: false, tab: 'entrevista' });
+      return;
+    }
     if (parseInt(formData.estadoProceso, 10) === 24 && /cargo, cliente y salario/i.test(detalleError)) {
       window.alert('No es posible avanzar a contratación.\n\nComplete el cargo, cliente y salario y oprima el botón Guardar en Asignación de Cargo y Cliente, incluso si los datos ya aparecen diligenciados desde la RQ. Luego intente nuevamente.');
       return;
@@ -2524,7 +2639,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
           tipoCargo: aspirante.cargo || 'Operativo',
           tipoIntegro: 'Nuevo',
           identificacion: aspirante.cedula,
-          haTrabajadoAntesEmpresa: (aspirante.seleccion && aspirante.seleccion.haTrabajadoAntesEmpresa) ? aspirante.seleccion.haTrabajadoAntesEmpresa : 'NO',
+          haTrabajadoAntesEmpresa: (aspirante.seleccion && aspirante.seleccion.haTrabajadoAntesEmpresa) ? aspirante.seleccion.haTrabajadoAntesEmpresa : '',
           validacionReintegro: (aspirante.seleccion && aspirante.seleccion.validacionReintegro) ? aspirante.seleccion.validacionReintegro : {
             cumpleTiempo: false,
             procesosDisciplinarios: false,
@@ -2603,21 +2718,10 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
       setEmpresaContratanteSeleccionada(String(data?.IdEmpresaContratante));
       setEmpresaContratanteConfirmada(true);
 
-      setFormData(prev => ({
-        ...prev,
-        IdVinculacionLaboral: data?.IdVinculacionLaboral ?? prev?.IdVinculacionLaboral ?? null,
-        IdEmpresaContratante: data?.IdEmpresaContratante ?? prev?.IdEmpresaContratante ?? null,
-      }));
-
-      try {
-        const responseCiclos = await getAspirantePorCiclos(aspirante.id);
-        const ciclosActualizados = responseCiclos?.data || null;
-        if (ciclosActualizados?.esReintegroActual) {
-          setDetalleCiclos(ciclosActualizados);
-        }
-      } catch (error) {
-        console.error('Empresa asignada; no fue posible refrescar ciclos:', error);
-      }
+      datosPersonalesGuardados.current = null;
+      setDetalleListoId(null);
+      setLoadingAspiranteDetalle(true);
+      setRevisionDetalle(prev => prev + 1);
 
       toast({
         title: 'Empresa contratante asignada',
@@ -3287,6 +3391,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
    }
 
   const addDatosSeleccion = async () => {
+   if (!validarDatosPersonalesEntrevista(false)) return;
    // if (!validarAntesDeGuardar()) return;
 
    const estadoSeleccionado = String(formData?.estado || formData?.estadoProceso || '');
@@ -3299,6 +3404,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
       String(formData.asignacionCargo.Salario).trim() !== '';
 
    if (estadoSeleccionado === '24') {
+      if ( !validarContextoFamiliarGuardado() || !validarContextoAcademicoGuardado() || !validarContextoLaboralGuardado()) return;
       if (!tieneCargoCompleto || !tieneClienteCompleto || !tieneSalarioCompleto) {
          toast({
             title: 'No es posible avanzar a contratación',
@@ -3311,9 +3417,9 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
 
    const payload = {
       IdRegistroPersonal: formData.IdRegistroPersonal || '',
-      FechaProceso: formData.datosSeleccion?.FechaProceso || '',
+      IdVinculacionLaboral: formData.IdVinculacionLaboral ?? null,
       TipoCargo: formData.datosSeleccion?.TipoCargo || '',
-      HaTrabajadoAntesEnLaEmpresa: formData.datosSeleccion?.HaTrabajadoAntesEnLaEmpresa === true,
+      HaTrabajadoAntesEnLaEmpresa: formData.datosSeleccion.HaTrabajadoAntesEnLaEmpresa,
       Arl: formData.datosSeleccion?.Arl || '',
       AntecedentesMedicos: formData.datosSeleccion?.AntecedentesMedicos || '',
       Medicamentos: formData.datosSeleccion?.Medicamentos || '',
@@ -3347,47 +3453,54 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
 
       // Mostrar el payload en consola para depuración
       
-      const response = await DatosSeleccion(payload);
-      const responseDatosSeleccion = await ActualizarDatosSeleccion(formData.IdRegistroPersonal, payloadDatosSeleccion);      
-      if (response.ok == true || response.status === 200) {
-         alert('Datos de selección guardados correctamente.');
-      }
-      else if (responseDatosSeleccion.ok == true || responseDatosSeleccion.status === 200) {
-         alert('Datos de selección actualizados correctamente.');
-      }
-      else {
-         alert('Error al guardar los datos de selección.');
-      }
-
-      setNewRefLaboral(EMPTY_REF_LAB_VALIDACION);
-      setIsAddingRefLab(false);
-      setSelectedRefLabIdx(null);
-   };
-
-     const ActualizarDatosFormacion = async () => {
-      // if (!validarAntesDeGuardar()) return;
-
-      const payload = {
-         IdNivelEducativo: formData.IdNivelEducativo || 1,
-         EstudiaActualmente: formData.estudiaActualmente || 'NO',
-         DescripcionFormacionAcademica: formData.descripcionFormacionAcademica || '',
-         IdTipoEstadoFormacion: formData.estadoFormacion.IdTipoEstadoFormacion || 1,
-         UsuarioActualizacion: localStorage.getItem('usuario') || 'sistema',
-      }
-
-      const response = await ActualizarFormacionEducacion(formData.IdRegistroPersonal, payload);      
-      if (response.ok == true || response.status === 200) {
-         alert('Datos de formación guardados correctamente.');
-      }
-      else {
-         alert('Error al guardar los datos de formación.');
+      datosPersonalesGuardados.current = null;
+      let seleccionPersistida = false;
+      const mensajeError = async (response) => {
+        const body = await response.json().catch(() => ({}));
+        return typeof body.detail === 'string' ? body.detail : Array.isArray(body.detail) ? body.detail.map(e => `${e.loc?.slice(-1)[0] || 'Campo'}: ${e.msg}`).join('; ') : `HTTP ${response.status}`;
+      };
+      try {
+        const response = await DatosSeleccion(payload);
+        if (!response.ok) throw new Error(await mensajeError(response));
+        seleccionPersistida = true;
+        const guardado = await response.json();
+        const responseDatosSeleccion = await ActualizarDatosSeleccion(formData.IdRegistroPersonal, payloadDatosSeleccion);
+        if (!responseDatosSeleccion.ok) throw new Error(await mensajeError(responseDatosSeleccion));
+        datosPersonalesGuardados.current = { id: String(formData.IdRegistroPersonal), antecedentes: guardado.AntecedentesMedicos.trim(), respuesta: guardado.HaTrabajadoAntesEnLaEmpresa, tipo: String(guardado.TipoCargo), ciclo: guardado.IdVinculacionLaboral };
+        setFormData(prev => ({ ...prev, datosSeleccion: { ...prev.datosSeleccion, FechaProceso: guardado.FechaProceso, IdVinculacionLaboral: guardado.IdVinculacionLaboral } }));
+        alert('Datos de selección guardados correctamente.');
+      } catch (error) {
+        alert((seleccionPersistida ? 'Guardado parcial: datos de selección guardados, actualización personal pendiente. ' : 'No se pudieron guardar los datos de selección. ') + (error.message || 'Error de conexión.'));
+        return;
       }
 
       setNewRefLaboral(EMPTY_REF_LAB_VALIDACION);
       setIsAddingRefLab(false);
       setSelectedRefLabIdx(null);
    };
-   
+
+  const ActualizarDatosFormacion = async () => {
+    const texto = academico.texto.trim();
+    const alerta = (titulo, mensaje, exito = false) => setAlertaContexto({ titulo, mensaje, exito, tab: 'formacion' });
+    if (!texto) return alerta('Campo obligatorio', 'Diligencie la descripción académica de Selección.');
+    if (academico.cargando || academico.error || (academico.ciclo ?? null) !== (formData.IdVinculacionLaboral ?? null) || String(academico.id) !== String(formData.IdRegistroPersonal)) return alerta('No se pudo guardar', 'No se encontró el ciclo laboral abierto. Vuelva a abrir el candidato.');
+    if (guardandoAcademico) return;
+    setGuardandoAcademico(true);
+    try {
+      const { data } = await axios.put(`${API_BASE}/candidatos/${formData.IdRegistroPersonal}/formacion-educacion/seleccion`, {
+        IdNivelEducativo: Number(formData.IdNivelEducativo) || null,
+        EstudiaActualmente: formData.estudiaActualmente || null,
+        IdTipoEstadoFormacion: Number(formData.IdTipoEstadoFormacion || formData.estadoFormacion?.IdTipoEstadoFormacion) || null,
+        ContextoAcademicoSeleccion: texto,
+        IdVinculacionLaboral: academico.ciclo ?? null,
+      }, { headers: authHeaders });
+      setAcademico(prev => prev.id === academico.id && prev.ciclo === academico.ciclo ? { ...prev, guardado: data.ContextoAcademicoSeleccion, texto: prev.texto.trim() === texto ? data.ContextoAcademicoSeleccion : prev.texto } : prev);
+      alerta('Formación guardada correctamente', academico.ciclo == null ? 'La descripción académica quedó guardada antes de asignar empresa.' : 'La descripción académica quedó guardada en el ciclo laboral actual.', true);
+    } catch (error) {
+      alerta('No se pudo guardar', typeof error.response?.data?.detail === 'string' ? error.response.data.detail : 'No fue posible guardar la formación de Selección.');
+    } finally { setGuardandoAcademico(false); }
+  };
+
   const removeRefLaboral = (index) => {
     setFormData(prev => ({ ...prev, referenciasLaborales: prev.referenciasLaborales.filter((_, i) => i !== index) }));
   };
@@ -3452,12 +3565,52 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
   };
 
   // --- Entrevista Handlers ---
+  const validarDatosPersonalesEntrevista = (exigirGuardado = true) => {
+    const ds = formData?.datosSeleccion || {};
+    const antecedentes = String(ds.AntecedentesMedicos ?? '').trim();
+    const respuesta = ds.HaTrabajadoAntesEnLaEmpresa;
+    const faltantes = [];
+    if (ds.errorConsulta || (exigirGuardado && (ds.IdVinculacionLaboral ?? null) !== (formData.IdVinculacionLaboral ?? null))) { alert('Vuelva a abrir el candidato antes de guardar.'); return false; }
+    if (!['5', '6'].includes(String(ds.TipoCargo))) faltantes.push(['Tipo de cargo', 'seleccion-tipo-cargo']);
+    if (!antecedentes) faltantes.push(['Antecedentes médicos', 'seleccion-antecedentes-medicos']);
+    if (typeof respuesta !== 'boolean') faltantes.push(['¿Ha trabajado antes en la empresa?', 'seleccion-trabajado-empresa']);
+    const guardado = datosPersonalesGuardados.current;
+    if (faltantes.length || (exigirGuardado && (!guardado || guardado.id !== String(formData.IdRegistroPersonal) || guardado.antecedentes !== antecedentes || guardado.respuesta !== respuesta || guardado.tipo !== String(ds.TipoCargo) || (guardado.ciclo ?? null) !== (ds.IdVinculacionLaboral ?? null)))) {
+      setAlertaContexto({ titulo: 'Datos personales obligatorios', mensaje: faltantes.length ? 'Falta diligenciar: ' + faltantes.map(f => f[0]).join('; ') + '. Luego pulse Actualizar registro.' : 'Guarde los datos personales mediante Actualizar registro antes de continuar.', exito: false, tab: 'personal', campo: faltantes[0]?.[1] || 'seleccion-antecedentes-medicos' });
+      return false;
+    }
+    return true;
+  };
+  const validarContextoLaboralGuardado = () => {
+    if (laboral.cargando || guardandoLaboral || laboral.error || (laboral.ciclo ?? null) !== (formData.IdVinculacionLaboral ?? null) || String(laboral.id) !== String(formData.IdRegistroPersonal) || !laboral.texto.trim() || laboral.texto.trim() !== laboral.guardado.trim()) {
+      setAlertaContexto({ titulo: 'Concepto final de referencias obligatorio', mensaje: 'Diligencie y guarde el concepto final de las referencias en Referencias antes de continuar.', exito: false, tab: 'referencias' });
+      return false;
+    }
+    return true;
+  };
+  const validarContextoAcademicoGuardado = () => {
+    if (academico.cargando || guardandoAcademico || academico.error || (academico.ciclo ?? null) !== (formData.IdVinculacionLaboral ?? null) || String(academico.id) !== String(formData.IdRegistroPersonal) || !academico.texto.trim() || academico.texto.trim() !== String(academico.guardado || '').trim()) {
+      setAlertaContexto({ titulo: 'Descripción académica obligatoria', mensaje: 'Diligencie y guarde la descripción académica en Formación y Educación antes de continuar.', exito: false, tab: 'formacion' });
+      return false;
+    }
+    return true;
+  };
+  const validarContextoFamiliarGuardado = () => {
+    const contexto = String(formData?.observacionesNucleFamiliarEntrevista || '').trim();
+    if (!contexto || contexto !== String(observacionNucleoOriginal || '').trim()) {
+      setAlertaContexto({ titulo: 'Contexto del núcleo familiar obligatorio', mensaje: 'Diligencie y guarde el contexto del núcleo familiar antes de guardar la entrevista o avanzar a Contratación.', exito: false });
+      return false;
+    }
+    return true;
+  };
   const handleAddEntrevista = () => {
+    if (!validarDatosPersonalesEntrevista() || !validarContextoFamiliarGuardado() || !validarContextoAcademicoGuardado() || !validarContextoLaboralGuardado()) return;
     setSelectedEntrevista(null);
     setEntrevistaModalOpen(true);
   };
 
   const handleEditEntrevista = (entrevista, index) => {
+    if (!validarDatosPersonalesEntrevista() || !validarContextoFamiliarGuardado() || !validarContextoAcademicoGuardado() || !validarContextoLaboralGuardado()) return;
     setSelectedEntrevista({ ...entrevista, _index: index });
     setEntrevistaModalOpen(true);
   };
@@ -3553,19 +3706,19 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
       if (aspirante?.id) {
         setSavingDatosProceso(true);
 
-        const tipoCargoRaw = formData?.seleccion?.tipoCargo;
+        const tipoCargoRaw = formData?.datosSeleccion?.TipoCargo;
         const tipoCargoStr = (tipoCargoRaw ?? '').toString().trim();
         const idTipoCargo = /^\d+$/.test(tipoCargoStr) ? Number(tipoCargoStr) : null;
 
         const payload = {
           // ✅ Ajustado a tu estructura actual (backend espera: date + bool)
-          fecha_proceso: toDateOnly(formData?.seleccion?.fechaProceso),
+          fecha_proceso: toDateOnly(formData?.datosSeleccion?.FechaProceso),
           id_tipo_cargo: idTipoCargo,
           tipo_cargo: tipoCargoRaw || null, // se deja por compatibilidad si ya lo usan como texto en tu back
           tipo_integro: formData?.seleccion?.tipoIntegro || null,
-          ha_trabajado_antes_empresa: siNoToBool(formData?.seleccion?.haTrabajadoAntesEmpresa) ?? false,
-          antecedentes_medicos: (formData?.AntecedentesMedicos || '').trim() || null,
-          medicamentos: (formData?.medicamentos || '').trim() || null,
+          ha_trabajado_antes_empresa: siNoToBool(formData?.datosSeleccion?.HaTrabajadoAntesEnLaEmpresa),
+          antecedentes_medicos: String(formData?.datosSeleccion?.AntecedentesMedicos ?? '').trim() || null,
+          medicamentos: (formData?.datosSeleccion?.Medicamentos || '').trim() || null,
           validacion_reintegro: {
             cumpleTiempo: !!formData?.seleccion?.validacionReintegro?.cumpleTiempo,
             procesosDisciplinarios: !!formData?.seleccion?.validacionReintegro?.procesosDisciplinarios,
@@ -3597,6 +3750,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
   const descargarDocumento = async (doc) => {
     try {
       doc = await cargarContenidoIngreso(doc);
+      doc = await cargarContenidoSeguridad(doc);
       if (!doc?.DocumentoBase64) {
         console.error('No se recibió contenido para descargar el documento.');
         return;
@@ -3964,65 +4118,6 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                                  <Input value={formData?.lugarExpedicion || ''} onChange={(e) => handleInputChange('root', 'lugarExpedicion', e.target.value)} />
                               </div>
                                        
-                              {/* ✅ Bloque oculto que sale SOLO si responde SI */}
-                              {formData.seleccion.haTrabajadoAntesEmpresa === 'SI' && (
-                                <div className="space-y-2 md:col-span-2 border border-emerald-200 bg-emerald-50/40 rounded-xl p-4">
-                                  <Label className="text-sm font-semibold text-emerald-800 mb-3 block">
-                                    Validación previa (Reintegro)
-                                  </Label>
-
-                                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                                    <label className="flex items-start gap-2 cursor-pointer select-none">
-                                      <input
-                                        type="checkbox"
-                                        className="mt-1"
-                                        checked={!!formData?.seleccion?.validacionReintegro?.cumpleTiempo}
-                                        onChange={(e) => {
-                                          const next = {
-                                            ...(formData.seleccion.validacionReintegro || {}),
-                                            cumpleTiempo: e.target.checked
-                                          };
-                                          handleInputChange('seleccion', 'validacionReintegro', next);
-                                        }}
-                                      />
-                                      <span className="text-sm text-gray-700">Cumple con el tiempo</span>
-                                    </label>
-
-                                    <label className="flex items-start gap-2 cursor-pointer select-none">
-                                      <input
-                                        type="checkbox"
-                                        className="mt-1"
-                                        checked={!!formData?.seleccion?.validacionReintegro?.procesosDisciplinarios}
-                                        onChange={(e) => {
-                                          const next = {
-                                            ...(formData.seleccion.validacionReintegro || {}),
-                                            procesosDisciplinarios: e.target.checked
-                                          };
-                                          handleInputChange('seleccion', 'validacionReintegro', next);
-                                        }}
-                                      />
-                                      <span className="text-sm text-gray-700">Procesos disciplinarios</span>
-                                    </label>
-
-                                    <label className="flex items-start gap-2 cursor-pointer select-none">
-                                      <input
-                                        type="checkbox"
-                                        className="mt-1"
-                                        checked={!!formData?.seleccion?.validacionReintegro?.aprobadoOperaciones}
-                                        onChange={(e) => {
-                                          const next = {
-                                            ...(formData.seleccion.validacionReintegro || {}),
-                                            aprobadoOperaciones: e.target.checked
-                                          };
-                                          handleInputChange('seleccion', 'validacionReintegro', next);
-                                        }}
-                                      />
-                                      <span className="text-sm text-gray-700">Aprobado por operaciones</span>
-                                    </label>
-                                  </div>
-                                </div>
-                              )}
-
                               {/* Datos personales */}
                               <div className="space-y-2">
                                  <Label>Nombres</Label>
@@ -4143,8 +4238,8 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                               </Select>
                               </div>
                               <div className="space-y-2">
-                                 <Label>Antecedentes Médicos</Label>
-                                 <Input value={formData.datosSeleccion?.AntecedentesMedicos || ''} onChange={(e) => handleInputChange('datosSeleccion', 'AntecedentesMedicos', e.target.value)} />
+                                 <Label htmlFor="seleccion-antecedentes-medicos">Antecedentes Médicos *</Label>
+                                 <Input id="seleccion-antecedentes-medicos" value={formData.datosSeleccion?.AntecedentesMedicos || ''} onChange={(e) => handleInputChange('datosSeleccion', 'AntecedentesMedicos', e.target.value)} />
                               </div>
                               <div className="space-y-2">
                                  <Label>Medicamentos</Label>
@@ -4152,12 +4247,12 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                               </div>
                               <div className="space-y-2">
                                  <Label>Fecha de proceso</Label>
-                                 <Input type="date" value={formData.datosSeleccion?.FechaProceso || ''} onChange={(e) => handleInputChange('datosSeleccion', 'FechaProceso', e.target.value)} />
+                                 <Input type="date" value={formData.datosSeleccion?.FechaProceso || ''} readOnly />
                               </div>
                               <div className="space-y-2">
-                                 <Label>Tipo de cargo</Label>
+                                 <Label htmlFor="seleccion-tipo-cargo">Tipo de cargo *</Label>
                                  <Select value={formData.datosSeleccion?.TipoCargo || ''} onValueChange={(v) => handleInputChange('datosSeleccion', 'TipoCargo', v)}>
-                                    <SelectTrigger><SelectValue /></SelectTrigger>
+                                    <SelectTrigger id="seleccion-tipo-cargo"><SelectValue placeholder="Seleccione..." /></SelectTrigger>
                                     <SelectContent>
                                        <SelectItem value="5">Administrativo</SelectItem>
                                     <SelectItem value="6">Operativo</SelectItem> 
@@ -4192,11 +4287,12 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                               )}
                               {/* ✅✅✅ (ÚNICO CAMBIO EN EL FORMULARIO) */}
                               <div className="space-y-2">
-                                 <Label>¿Ha trabajado antes en la empresa?</Label>
+                                 <Label htmlFor="seleccion-trabajado-empresa">¿Ha trabajado antes en la empresa? *</Label>
                                     <Select 
-                                 value={formData.datosSeleccion?.HaTrabajadoAntesEnLaEmpresa === true ? 'SI' : 'NO'} 
+                                 value={formData.datosSeleccion?.HaTrabajadoAntesEnLaEmpresa === true ? 'SI' : formData.datosSeleccion?.HaTrabajadoAntesEnLaEmpresa === false ? 'NO' : ''}
                                  onValueChange={(v) => {
-                                 handleInputChange('datosSeleccion', 'HaTrabajadoAntesEnLaEmpresa', v === 'SI'); // ✅ guarda true/false
+                                 handleInputChange('datosSeleccion', 'HaTrabajadoAntesEnLaEmpresa', v === 'SI');
+                                 handleInputChange('seleccion', 'haTrabajadoAntesEmpresa', v); // ✅ guarda true/false
                                  if (v === 'NO') {
                                     handleInputChange('seleccion', 'validacionReintegro', {
                                        cumpleTiempo: false,
@@ -4206,7 +4302,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                                  }
                                  }}
                                     >
-                                    <SelectTrigger><SelectValue /></SelectTrigger>
+                                    <SelectTrigger id="seleccion-trabajado-empresa"><SelectValue placeholder="Seleccione..." /></SelectTrigger>
                                     <SelectContent>
                                        <SelectItem value="SI">SI</SelectItem>
                                        <SelectItem value="NO">NO</SelectItem>
@@ -4360,12 +4456,14 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
 
                         <div className="mt-6 border-t pt-4">
                         <Label className="text-sm font-semibold text-gray-700 mb-2 block">
-                           Observaciones generales del núcleo familiar
+                           Contexto del núcleo familiar <span className="text-red-600">*</span>
                         </Label>
 
                         <Textarea
                            className="min-h-[120px] resize-y"
-                           placeholder="Escribe aquí las observaciones generales del núcleo familiar..."
+                           placeholder="Escribe aquí el contexto del núcleo familiar del candidato..."
+                           required
+                           aria-required="true"
                            value={formData?.observacionesNucleFamiliarEntrevista || ""}
                            onChange={(e) =>
                               setFormData((prev) => ({
@@ -4389,17 +4487,12 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                                  const idNucleoFamiliar = formData?.nucleoFamiliar?.[0]?.IdNucleoFamiliar;
                                  const observaciones = (formData?.observacionesNucleFamiliarEntrevista || "").trim();
 
-                                 const observacionOriginalLimpia = (observacionNucleoOriginal || "").trim();
-                                 const seIntentoBorrarUnaObservacionExistente =
-                                    !!observacionOriginalLimpia && !observaciones;
-
-                                 if (!idNucleoFamiliar) {
-                                    alert("No se encontró un registro de núcleo familiar para guardar la observación.");
+                                 if (!observaciones) {
+                                    setAlertaContexto({ titulo: 'Campo obligatorio', mensaje: 'Debe diligenciar el contexto del núcleo familiar.', exito: false });
                                     return;
                                  }
-
-                                 if (seIntentoBorrarUnaObservacionExistente) {
-                                    alert("La observación general del núcleo familiar no puede quedar vacía. Si deseas cambiarla, escribe una nueva observación.");
+                                 if (!idNucleoFamiliar) {
+                                    setAlertaContexto({ titulo: 'No se pudo guardar el contexto', mensaje: 'No se encontró un registro de núcleo familiar.', exito: false });
                                     return;
                                  }
 
@@ -4423,14 +4516,15 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                                  }
 
                                  setObservacionNucleoOriginal(observaciones);
-                                 alert("Observación guardada correctamente.");
+                                 setFormData(prev => ({ ...prev, observacionesNucleFamiliarEntrevista: observaciones }));
+                                 setAlertaContexto({ titulo: 'Contexto guardado correctamente', mensaje: 'El contexto del núcleo familiar se ha guardado exitosamente.', exito: true });
                               } catch (error) {
                                  console.error("Error guardando observación:", error);
-                                 alert("Error guardando observación.");
+                                 setAlertaContexto({ titulo: 'Error guardando contexto', mensaje: 'No fue posible guardar el contexto del núcleo familiar.', exito: false });
                               }
                               }}
                            >
-                              Guardar observaciones
+                              Guardar contexto
                            </Button>
                         </div>
                         </div>
@@ -4489,12 +4583,11 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                               </div>
                              
                               <div className="space-y-2 md:col-span-2">
-                                 <Label>Descripción formación / especialidad</Label>
+                                 <Label>Descripción formación / especialidad <span className="text-red-600">*</span></Label>
                                  <Textarea
-                                    value={formData.descripcionFormacionAcademica || ''}
-                                    onChange={e => {
-                                      handleInputChange('root', 'descripcionFormacionAcademica', e.target.value); 
-                                    }}
+                                    value={academico.texto}
+                                    disabled={academico.cargando || guardandoAcademico || academico.error}
+                                    onChange={e => setAcademico(prev => ({ ...prev, texto: e.target.value }))}
                                     placeholder="Ejemplo: Ingeniería de Sistemas, Especialidad en Seguridad Informática"
                                  />
                               </div>
@@ -5157,58 +5250,6 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                                              <Eye className="w-5 h-5" />
                                           </Button>
                                           <Button
-                                             size="icon"
-                                             variant="outline"
-                                             className="h-9 w-9 flex items-center justify-center"
-                                            onClick={async () => {
-                                             setSelectedRefLabIdx(idx);
-
-                                             const idExp =
-                                                ref?.IdExperienciaLaboral ||
-                                                ref?.id ||
-                                                formData?.experienciaLaboral?.[idx]?.IdExperienciaLaboral;
-
-                                             // 1) por si ya venía algo local
-                                             setObsRefLabText(ref?.observacionesInternas || '');
-
-                                             // 2) traer del backend (lo que garantiza que al volver a entrar cargue)
-                                             try {
-                                                if (idExp) {
-                                                   const res = await GetObservacionesExperienciaLaboral(idExp);
-                                                   if (res.ok) {
-                                                   const data = await res.json();
-
-                                                   // Ajusta el nombre según lo que devuelva tu API:
-                                                   const obs =
-                                                      data?.Observaciones ??
-                                                      data?.observaciones ??
-                                                      data?.observacionesInternas ??
-                                                      data?.observaciones_internas ??
-                                                      "";
-
-                                                   setObsRefLabText(obs);
-
-                                                   // ✅ opcional: también lo guardas en formData para que quede cacheado en la tabla
-                                                   setFormData(prev => {
-                                                      const list = Array.isArray(prev?.experienciaLaboral) ? [...prev.experienciaLaboral] : [];
-                                                      if (!list[idx]) return prev;
-                                                      list[idx] = { ...list[idx], observacionesInternas: obs };
-                                                      return { ...prev, experienciaLaboral: list };
-                                                   });
-                                                   }
-                                                }
-                                             } catch (e) {
-                                                console.error("Error cargando observación experiencia laboral:", e);
-                                             }
-
-                                             // 3) abre modal
-                                             setObsRefLabOpen(true);
-                                             }}
-
-                                          >
-                                             <FileText className="w-5 h-5" />
-                                          </Button>
-                                          <Button
                                           size="icon"
                                           variant="outline"
                                           className="h-9 w-9 flex items-center justify-center border-red-200 text-red-600 hover:bg-red-50"
@@ -5224,6 +5265,16 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                             </table>
                           </div>
 
+                          <div className="mt-4 rounded-lg border border-gray-200 p-4 space-y-3">
+                            <label className="block font-semibold text-sm">Concepto final de las referencias <span className="text-red-600">*</span></label>
+                            <textarea className="w-full rounded-md border border-gray-300 p-3 text-sm" rows={4}
+                              value={laboral.texto} disabled={laboral.cargando || guardandoLaboral || laboral.error || (laboral.ciclo ?? null) !== (formData.IdVinculacionLaboral ?? null)}
+                              onChange={e => setLaboral(prev => ({ ...prev, texto: e.target.value }))} />
+                            {!laboral.cargando && laboral.error && <p className="text-sm text-red-600">No fue posible consultar las referencias. Vuelva a abrir el candidato.</p>}
+                            <Button type="button" onClick={guardarContextoLaboral} disabled={laboral.cargando || guardandoLaboral || laboral.error || (laboral.ciclo ?? null) !== (formData.IdVinculacionLaboral ?? null)}>
+                              {guardandoLaboral ? 'Guardando...' : 'Guardar concepto final'}
+                            </Button>
+                          </div>
                           {detalleCiclos?.esReintegroActual &&
                             Array.isArray(detalleCiclos?.historico?.experienciaLaboral) &&
                             detalleCiclos.historico.experienciaLaboral.length > 0 && (
@@ -5778,7 +5829,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                                           ? formData.documentosSeguridad.find(d => String(d.IdTipoDocumentacion) === String(seguridadDoc.id))
                                           : null;
                                           const hasFile = isTratamientoDatos
-                                            ? !!(foundDoc?.DocumentoBase64 || foundDoc?.DocumentoCargado)
+                                            ? !!(foundDoc?.DocumentoBase64 || foundDoc?.DocumentoCargado || (foundDoc?._seguridadLiviano && foundDoc.IdDocumento))
                                             : !!foundDoc;
                                           let accept = '.pdf,image/*';
                                           return (
@@ -6330,6 +6381,18 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
     </Dialog>
 
 
+    <Dialog open={Boolean(alertaContexto)} onOpenChange={(open) => { if (!open) setAlertaContexto(null); }}>
+      <DialogContent className="max-w-md rounded-2xl border-2 p-7 shadow-2xl" style={{ backgroundColor: '#ffffff', color: '#111827', zIndex: 10000, borderColor: alertaContexto?.exito ? '#059669' : '#fecaca' }}>
+        <DialogHeader>
+          <DialogTitle className={alertaContexto?.exito ? 'text-xl font-bold text-emerald-700' : 'text-xl font-bold text-red-700'}>{alertaContexto?.titulo}</DialogTitle>
+          <DialogDescription className="pt-3 text-base text-slate-800">{alertaContexto?.mensaje}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" className="bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => { if (!alertaContexto?.exito) { setActiveTab(alertaContexto?.tab || 'familiar'); if (alertaContexto?.campo) setCampoPersonalPendiente(alertaContexto.campo); } setAlertaContexto(null); }}>{alertaContexto?.exito ? 'Aceptar' : alertaContexto?.tab === 'personal' ? 'Ir a Datos Personales' : alertaContexto?.tab === 'formacion' ? 'Ir a Formación y Educación' : alertaContexto?.tab === 'referencias' ? 'Ir a Referencias' : alertaContexto?.tab === 'entrevista' ? 'Ir a Entrevista' : 'Ir a Núcleo Familiar'}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
     <Dialog open={alertaEntrevistaObligatoria} onOpenChange={setAlertaEntrevistaObligatoria}>
       <DialogContent className="max-w-lg rounded-2xl border-2 border-red-200 p-7 shadow-2xl" style={{ backgroundColor: "#ffffff", color: "#111827", opacity: 1 }}>
         <DialogHeader>
@@ -6538,7 +6601,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
         isOpen={entrevistaModalOpen} 
         onClose={() => setEntrevistaModalOpen(false)} 
         onSave={handleSaveEntrevista} 
-        aspirante={formData}
+        aspirante={{ ...formData, ContextoAcademicoSeleccion: academico.guardado, ContextoLaboralSeleccion: laboral.guardado, IdVinculacionLaboral: academico.ciclo ?? null }}
         idEmpresaContratante={empresaContratanteActual?.IdEmpresaContratante ?? formData?.IdEmpresaContratante}
         existingData={selectedEntrevista}
     />

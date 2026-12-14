@@ -69,7 +69,7 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
     validacionMinSalud: 'Si',
     antecedentesMedicos: '',
     idEps: '',
-    haTrabajado: 'No',
+    haTrabajado: '',
     detalleAccidente: '',
 
     // ✅ NUEVO (SIN TOCAR LO DEMÁS): Patologías / Enfermedades
@@ -92,7 +92,6 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
     fechaCreacion: new Date().toISOString().split('T')[0],
     fechaActualizacion: new Date().toISOString().split('T')[0],
   });
-  console.log('formData', formData);
 
   const getToken = () => {
     // No tocamos tu lógica: solo intentamos leer lo que exista.
@@ -358,7 +357,9 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
         ? Math.floor((new Date() - new Date(aspirante.fechaNacimiento)) / 31557600000).toString()
         : (aspirante.edad || prev.edad || ''),
       estadoCivil: aspirante.estadoCivil || aspirante.tipoEstadoCivil?.Descripcion || prev.estadoCivil || '',
-      hijos: aspirante.cuantosHijos?.toString() || aspirante.CuantosHijos?.toString() || prev.CuantosHijos || '',
+      hijos: (aspirante?.TieneHijos ?? aspirante?.tieneHijos) === false
+        ? '0'
+        : String(aspirante?.CuantosHijos ?? aspirante?.cuantosHijos ?? ''),
       celular: aspirante.celular || aspirante.telefono || prev.celular || '',
       barrio: aspirante.barrio || aspirante.datosAdicionales?.[0]?.Barrio || prev.barrio || '',
       localidad: mapLocalidadToLabel(
@@ -383,12 +384,13 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       estudiaActualmente: aspirante.formacion?.estudiaActualmente || prev.estudiaActualmente || 'No',
       fortalezas: entrevistaBase?.Fortalezas || prev.fortalezas || '',
       areasDeMejora: entrevistaBase?.AreasDeMejora || prev.areasDeMejora || '',
-      conceptoFinalPruebaSeleccion: entrevistaBase?.ConceptoFinalSeleccion || prev.conceptoFinalPruebaSeleccion || '',
+      conceptoFinalPruebaSeleccion: ['APROBADO', 'RECHAZADO'].includes(String(entrevistaBase?.ConceptoFinalSeleccion || entrevistaBase?.ConceptoFinalS || '').trim().toUpperCase())
+        ? String(entrevistaBase?.ConceptoFinalSeleccion || entrevistaBase?.ConceptoFinalS).trim().toUpperCase() : '',
+      conceptoFinalPruebaFisica: String(entrevistaBase?.ConceptoFinalPruebaFisica || '').trim().toUpperCase(),
       observacionesFinales: entrevistaBase?.ObservacionesFinales || prev.observacionesFinales || '',
       observacionesNucleoFamiliar:
         aspirante?.observacionesNucleFamiliarEntrevista ||
         aspirante?.observacionesNucleoFamiliar ||
-        prev.observacionesNucleoFamiliar ||
         '',
       entrevistadoPor: entrevistaBase?.EntrevistadorPor || prev.entrevistadoPor || '',
       haTenidoAccidentes: entrevistaBase?.HaTenidoAccide ? 'SI' : 'NO',
@@ -417,49 +419,29 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
     });
   };
 
-  const generarYAdjuntarPdfEntrevista = async (idRegistro, fechaUltimoGuardado = null) => {
+  const generarYAdjuntarPdfEntrevista = async (idRegistro, fechaUltimoGuardado = null, contextoAcademico = "", contextoLaboral = "") => {
+    const general = String(contextoLaboral || '').trim();
     const experienciasValidas = Array.isArray(aspirante?.experienciaLaboral)
-      ? aspirante.experienciaLaboral.slice(0, 2)
-      : [];
-
-    let observacionExperiencia = '';
-
-    if (experienciasValidas.length > 0) {
-      try {
-        const observacionesExperiencias = [];
-
-        for (let i = 0; i < experienciasValidas.length; i++) {
-          const exp = experienciasValidas[i];
-
-          const idExp =
-            exp?.IdExperienciaLaboral ||
-            exp?.id ||
-            null;
-
-          if (!idExp) continue;
-
-          const resObs = await GetObservacionesExperienciaLaboral(idExp);
-          if (!resObs?.ok) continue;
-
-          const dataObs = await resObs.json();
-
-          const observacion = String(dataObs?.Observaciones || '').trim();
-          const empresa = String(exp?.Compania || '').trim();
-
-          if (observacion) {
-            observacionesExperiencias.push(
-              empresa
-                ? `${i + 1}. ${empresa}: ${observacion}`
-                : `${i + 1}. ${observacion}`
-            );
-          }
-        }
-
-        observacionExperiencia = observacionesExperiencias.join(' | ');
-      } catch (e) {
-        console.error('Error consultando observaciones de experiencia laboral para PDF automático:', e);
+      ? (general ? aspirante.experienciaLaboral : aspirante.experienciaLaboral.slice(0, 2)) : [];
+    const partes = [];
+    for (const [i, exp] of experienciasValidas.entries()) {
+      const empresa = String(exp?.Compania || exp?.compania || exp?.Compañia || exp?.compañia || '').trim();
+      const funciones = String(exp?.Funciones || exp?.funciones || '').trim();
+      let observacion = '';
+      if (!general && (exp?.IdExperienciaLaboral || exp?.id)) {
+        try {
+          const res = await GetObservacionesExperienciaLaboral(exp.IdExperienciaLaboral || exp.id);
+          if (res.ok) observacion = String((await res.json())?.Observaciones || '').trim();
+        } catch (e) { console.error('Error consultando observación histórica:', e); }
       }
+      if (empresa || funciones || observacion) partes.push([
+        `${i + 1}. ${empresa || 'EXPERIENCIA LABORAL'}`,
+        `FUNCIONES: ${funciones || 'NO REGISTRA'}`,
+        ...(!general && observacion ? [`OBSERVACIONES EXPERIENCIA LABORAL: ${observacion}`] : []),
+      ].join('<br>'));
     }
+    if (general) partes.push(`CONCEPTO FINAL DE LAS REFERENCIAS:<br>${general}`);
+    const observacionExperiencia = partes.join('<br><br>');
 
     const empresaEntrevista = Number(
       idEmpresaContratante ?? aspirante?.IdEmpresaContratante ?? aspirante?.idEmpresaContratante
@@ -473,7 +455,7 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       BARRIO: (formData?.barrio || '').toUpperCase(),
       LOCALIDAD: mapLocalidadToLabel(formData?.localidad || ''),
       CARGO: (cargoAplicaNombre || formData?.cargo || '').toUpperCase(),
-      HIJOS: formData?.hijos || '',
+      HIJOS: String(formData?.hijos ?? ''),
       EDAD: formData?.edad || '',
       ESTADO_CIVIL: (formData?.estadoCivil || '').toUpperCase(),
       ESTUDIA: (formData?.estudiaActualmente || '').toUpperCase(),
@@ -486,11 +468,11 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
         ''
       ).toUpperCase(),
 
-      ASPECTOS_ACADEMICOS: (
-        aspirante?.nivelEducativo?.Descripcion ||
-        aspirante?.descripcionNivelEducativo ||
-        ''
-      ).toUpperCase(),
+      ASPECTOS_ACADEMICOS: [
+        (['', 'SIN DEFINIR', 'PRIMARIA', 'SECUNDARIA', 'BACHILLERATO', 'TÉCNICO', 'TECNOLÓGICO', 'UNIVERSITARIO', 'ESPECIALIZACIÓN', 'DOCTORADO'][Number(aspirante?.IdNivelEducativo)] ||
+          aspirante?.nivelEducativo?.Descripcion || aspirante?.descripcionNivelEducativo || '').toUpperCase(),
+        contextoAcademico,
+      ].filter(Boolean).join('<br>'),
 
       EXPERIENCIA: (observacionExperiencia || '').toUpperCase(),
 
@@ -502,7 +484,6 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
             : (aspirante?.datosSeleccion?.HaTrabajadoAntesEnLaEmpresa || ''),
 
       VALIDACION_AM: (
-        aspirante?.AntecedentesMedicos ||
         aspirante?.datosSeleccion?.AntecedentesMedicos ||
         ''
       ).toUpperCase(),
@@ -517,13 +498,7 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       FORTALEZAS: (formData?.fortalezas || '').toUpperCase(),
       AREAS_DE_MEJORA: (formData?.areasDeMejora || '').toUpperCase(),
 
-      PRUEBA_FISICA: (
-        formData?.conceptoFinalPruebaFisica ||
-        aspirante?.entrevista?.[0]?.ConceptoFinalPruebaFisica ||
-        aspirante?.entrevista?.ConceptoFinalPruebaFisica ||
-        formData?.conceptoFinalPruebaSeleccion ||
-        ''
-      ).toUpperCase(),
+      PRUEBA_FISICA: (formData.conceptoFinalPruebaFisica || '').toUpperCase(),
 
       CONCEPTO_FINAL: (
         formData?.conceptoFinalPruebaSeleccion ||
@@ -545,7 +520,6 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       ).toUpperCase(),
     };
 
-    console.log('Campos PDF entrevista:', campos);
 
     const idVinculacionLaboralOriginal = getIdVinculacionLaboral();
     const idVinculacionLaboral = Number.isInteger(Number(idVinculacionLaboralOriginal)) &&
@@ -569,7 +543,6 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       throw new Error(typeof detalleError === 'string'
         ? detalleError : `No fue posible generar el PDF (HTTP ${responsePdf.status}).`);
     }
-    console.log('PDF entrevista - responsePdf:', responsePdf);
 
     let pdf_base64 = '';
     if (responsePdf && typeof responsePdf.json === 'function') {
@@ -602,7 +575,6 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       ],
     };
 
-    console.log('Payload documento seguridad:', payloadDocumento);
     const responseUpload = await RegistrarDocumentosSeguridad(payloadDocumento);
     console.log('Upload documento seguridad - status:', responseUpload.status, responseUpload.ok);
 
@@ -613,7 +585,6 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       uploadResult = null;
     }
 
-    console.log('Upload documento seguridad - respuesta:', uploadResult);
 
     if (!responseUpload.ok) {
       const errorDetalle =
@@ -634,19 +605,54 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       return;
     }
 
+    if (!String(aspirante?.datosSeleccion?.AntecedentesMedicos ?? '').trim() || typeof aspirante?.datosSeleccion?.HaTrabajadoAntesEnLaEmpresa !== 'boolean') {
+      setErrorMsg('Complete y guarde Antecedentes médicos y ¿Ha trabajado antes en la empresa? en Datos Personales.');
+      return;
+    }
+    const contextoFamiliar = String(formData.observacionesNucleoFamiliar || '').trim();
+    if (!contextoFamiliar) {
+      setErrorMsg('Debe diligenciar y guardar el contexto del núcleo familiar antes de guardar la entrevista.');
+      return;
+    }
+    const contextoAcademico = String(aspirante?.ContextoAcademicoSeleccion || '').trim();
+    if (!contextoAcademico) {
+      setErrorMsg('Debe diligenciar y guardar la descripción académica en Formación y Educación antes de guardar la entrevista.');
+      return;
+    }
+    const contextoLaboral = String(aspirante?.ContextoLaboralSeleccion || '').trim();
+    if (!contextoLaboral) {
+      setErrorMsg('Debe guardar el concepto final de las referencias en Referencias.');
+      return;
+    }
     const idVinculacionLaboral = getIdVinculacionLaboral();
+    if (idVinculacionLaboral !== null && (!Number.isSafeInteger(Number(idVinculacionLaboral)) || Number(idVinculacionLaboral) <= 0)) {
+      setErrorMsg('El identificador del ciclo laboral no es válido. Vuelva a abrir el candidato.');
+      return;
+    }
+
+    if (!['APROBADO', 'RECHAZADO'].includes(formData.conceptoFinalPruebaSeleccion)) {
+      setErrorMsg('Seleccione el concepto del proceso de selección antes de guardar la entrevista.');
+      return;
+    }
+
+    if (!['APROBADO', 'RECHAZADO'].includes(formData.conceptoFinalPruebaFisica)) {
+      setErrorMsg('Seleccione el concepto de prueba física antes de guardar la entrevista.');
+      return;
+    }
 
     const payload = {
       IdRegistroPerso: Number(idRegistro),
       ...(idVinculacionLaboral
         ? { IdVinculacionLaboral: Number(idVinculacionLaboral) }
         : {}),
+      ObservacionesNucleoFamiliar: contextoFamiliar,
       Cargo: formData.cargo || null,
       HaTenidoAccide: formData.haTenidoAccidentes === 'Si',
       AccidenteCual: formData.haTenidoAccidentes === 'Si' ? (formData.detalleAccidente || null) : null,
       Fortalezas: formData.fortalezas || null,
       AreasDeMejora: formData.areasDeMejora || null,
       ConceptoFinalS: formData.conceptoFinalPruebaSeleccion || null,
+      ConceptoFinalPruebaFisica: formData.conceptoFinalPruebaFisica,
       ObservacionesF: formData.observacionesFinales || null,
       EntrevistadorPo: formData.entrevistadoPor || null,
       FechaActualizacion: formData.fechaActualizacion || null,
@@ -674,17 +680,38 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
 
         // Un mismo instante para el PDF que se adjunta y la tabla del historial.
         // Prioriza siempre el timestamp confirmado por el servicio de guardado.
-        const fechaRespuesta = data?.FechaActualizacion || data?.fechaActualizacion ||
+        let fechaRespuesta = data?.FechaActualizacion || data?.fechaActualizacion ||
           data?.FechaCreacion || data?.fechaCreacion || new Date().toISOString();
         let errorPdfAdjunto = '';
 
         try {
-          await generarYAdjuntarPdfEntrevista(idRegistro, fechaRespuesta);
+          const base = API_BASE.replace(/\/+$/, '').replace(/\/api$/i, '');
+          const token = getToken();
+          const consulta = await fetch(`${base}/api/entrevistas-candidato/id/${data.IdEntrevista}`, {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+          });
+          const resultado = await consulta.json();
+          const guardada = resultado?.data;
+          if (!consulta.ok || (!guardada || String(guardada.IdVinculacionLaboral ?? null) !== String(idVinculacionLaboral ?? null)) ||
+              String(guardada?.ContextoAcademicoSeleccion || '').trim() !== contextoAcademico ||
+              String(guardada?.ContextoLaboralSeleccion || '').trim() !== contextoLaboral) {
+            throw new Error('El contexto académico o laboral guardado no coincide con la información actual. Vuelva a abrir el candidato antes de generar el PDF.');
+          }
+          if (guardada?.ConceptoFinalPruebaFisica !== formData.conceptoFinalPruebaFisica) {
+            throw new Error("El concepto de prueba física guardado no coincide. Vuelva a abrir la entrevista.");
+          }
+          fechaRespuesta = guardada.FechaActualizacion || guardada.FechaCreacion || fechaRespuesta;
+          await generarYAdjuntarPdfEntrevista(idRegistro, fechaRespuesta, guardada.ContextoAcademicoSeleccion, guardada.ContextoLaboralSeleccion);
         } catch (errorAdjunto) {
           console.error('Error generando o adjuntando PDF de entrevista:', errorAdjunto);
           errorPdfAdjunto =
             errorAdjunto?.message ||
             'La entrevista se guardó, pero no fue posible generar o adjuntar el PDF automáticamente.';
+        }
+
+        if (errorPdfAdjunto) {
+          setErrorMsg(`La entrevista se guardó, pero el PDF no quedó confirmado: ${errorPdfAdjunto}`);
+          return;
         }
 
         if (typeof onSave === 'function') {
@@ -693,12 +720,16 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
           // actualiza la visualización inmediata cuando el POST no la devuelve.
           onSave({
             ...formData,
+            IdEntrevista: data.IdEntrevista,
+            ContextoAcademicoSeleccion: contextoAcademico,
+            ContextoLaboralSeleccion: contextoLaboral,
             ...(idVinculacionLaboral
               ? { IdVinculacionLaboral: Number(idVinculacionLaboral) }
               : {}),
             FechaCreacion: data?.FechaCreacion || data?.fechaCreacion || fechaRespuesta,
             FechaActualizacion: fechaRespuesta,
             ConceptoFinalSeleccion: formData.conceptoFinalPruebaSeleccion || '',
+            ConceptoFinalPruebaFisica: formData.conceptoFinalPruebaFisica,
             EntrevistadorPor: formData.entrevistadoPor || '',
             Fortalezas: formData.fortalezas || '',
             AreasDeMejora: formData.areasDeMejora || '',
@@ -706,10 +737,6 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
           });
         }
 
-        if (errorPdfAdjunto) {
-          setErrorMsg(errorPdfAdjunto);
-          return;
-        }
       }
       onClose();
     } catch (e) {
@@ -946,7 +973,18 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
                     <SelectContent>
                       <SelectItem value="APROBADO">APROBADO</SelectItem>
                       <SelectItem value="RECHAZADO">RECHAZADO</SelectItem>
-                      <SelectItem value="SEGUNDA OPCION">SEGUNDA OPCION</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-2">
+                  <Label>Concepto Prueba Física *</Label>
+                  <Select value={formData.conceptoFinalPruebaFisica}
+                    onValueChange={(v) => handleChange('conceptoFinalPruebaFisica', v)}>
+                    <SelectTrigger><SelectValue placeholder="Seleccionar" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="APROBADO">APROBADO</SelectItem>
+                      <SelectItem value="RECHAZADO">RECHAZADO</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>

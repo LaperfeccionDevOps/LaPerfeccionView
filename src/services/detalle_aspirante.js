@@ -84,13 +84,15 @@ export async function getDocumentosIngresoPorCiclos(idRegistroPersonal) {
   return response;
 }
 
-export async function getDocumentosSeguridad(id) {
+export async function getDocumentosSeguridad(id, opciones = {}) {
   const token = getToken();
   const url = getApiUrl(
     `documentos-ingreso/aspirante/${id}/categoria/3`
   );
 
   const response = await api.get(url, {
+    params: opciones,
+    timeout: 30000,
     headers: {
       Authorization: `Bearer ${token}`,
     },

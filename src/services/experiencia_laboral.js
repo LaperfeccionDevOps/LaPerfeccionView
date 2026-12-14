@@ -80,3 +80,23 @@ export async function EliminarExperienciaLaboral(idExperienciaLaboral) {
 
   return response;
 }
+// Intervención 07.016: observaciones generales por ciclo laboral.
+export async function GetContextoLaboralSeleccion(idRegistroPersonal) {
+  const token = getToken();
+  return fetch(getApiUrl(`/observaciones-experiencia-laboral/seleccion/${idRegistroPersonal}`), {
+    method: 'GET',
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  });
+}
+
+export async function GuardarContextoLaboralSeleccion(idRegistroPersonal, payload) {
+  const token = getToken();
+  return fetch(getApiUrl(`/observaciones-experiencia-laboral/seleccion/${idRegistroPersonal}`), {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(payload),
+  });
+}
