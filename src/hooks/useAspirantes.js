@@ -113,6 +113,10 @@ const mapApiAspiranteToFront = (item) => {
     vinculacionActual?.LogoEmpresa ??
     '',
 
+  IdPerfilRQ: item.IdPerfilRQ ?? null,
+  CodigoPerfil: item.CodigoPerfil ?? "",
+  DescripcionPerfil: item.DescripcionPerfil ?? "",
+  NombreZona: item.NombreZona ?? "",
   nombres: item.Nombres ?? item.nombres ?? '',
   apellidos: item.Apellidos ?? item.apellidos ?? '',
   cedula: item.NumeroIdentificacion ?? item.cedula ?? '',
@@ -265,6 +269,8 @@ export const useAspirantes = ({ paginadoSeleccion = false, listadoContratacion =
         params.set('offset', String(filters.offset ?? 0));
       }
 
+      if (paginadoSeleccion && filters.idPerfilRQ) params.set('id_perfil_rq', String(filters.idPerfilRQ));
+
       if (listadoContratacion) params.set('listado_contratacion', 'true');
 
       if (filters.fechaDesde) params.append('fecha_desde', filters.fechaDesde);
@@ -334,7 +340,7 @@ export const useAspirantes = ({ paginadoSeleccion = false, listadoContratacion =
         setLoading(false);
       }
     }
-  }, [paginado, listadoContratacion, paginadoContratacion]);
+  }, [paginado, paginadoSeleccion, listadoContratacion, paginadoContratacion]);
 
   useEffect(() => {
     if (!paginado) loadAspirantes();

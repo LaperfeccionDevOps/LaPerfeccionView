@@ -26,6 +26,27 @@ const SeleccionView = () => {
   const [estadoFilter, setEstadoFilter] = useState('todos');
   const [searchTerm, setSearchTerm] = useState('');
   const [dateFilter, setDateFilter] = useState('');
+  const [perfilFilter, setPerfilFilter] = useState('todos');
+  const [perfiles, setPerfiles] = useState([]);
+  const [errorPerfiles, setErrorPerfiles] = useState('');
+  useEffect(() => {
+    if (!token) return;
+    const abort = new AbortController();
+    const apiBase = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+    setErrorPerfiles('');
+    fetch(`${apiBase}/aspirantes/perfiles-seleccion`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+      signal: abort.signal,
+    }).then(async response => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const json = await response.json();
+      if (!Array.isArray(json.data)) throw new Error('Catálogo inválido');
+      if (!abort.signal.aborted) setPerfiles(json.data);
+    }).catch(error => {
+      if (!abort.signal.aborted) setErrorPerfiles('No se pudo cargar el catálogo de perfiles.');
+    });
+    return () => abort.abort();
+  }, [token]);
   
   // Modals State
   const [statusModalState, setStatusModalState] = useState({ isOpen: false, aspirante: null, newStatus: null });
@@ -61,6 +82,7 @@ const SeleccionView = () => {
         limit: itemsPerPage,
         offset: (currentPage - 1) * itemsPerPage,
         idEstado,
+        idPerfilRQ: perfilFilter === "todos" ? undefined : perfilFilter,
         search: searchTerm,
         fechaDesde: dateFilter,
         fechaHasta: dateFilter,
@@ -68,7 +90,7 @@ const SeleccionView = () => {
       if (vigente) setConsultaPendiente(false);
     }, 300);
     return () => { vigente = false; clearTimeout(timer); };
-  }, [currentPage, itemsPerPage, idEstado, searchTerm, dateFilter, loadAspirantes]);
+  }, [currentPage, itemsPerPage, idEstado, searchTerm, dateFilter, perfilFilter, loadAspirantes]);
 
   const cargandoListado = loading || consultaPendiente;
   useEffect(() => {
@@ -498,7 +520,7 @@ const SeleccionView = () => {
 return (
   <>
     <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="min-w-0 space-y-6">
-        <div className={cn("min-w-0 bg-white rounded-2xl shadow-xl p-8 border-t-4 border-emerald-600", esSuperAdministrador && "max-md:p-3")}>
+        <div className={cn("min-w-0 bg-white rounded-2xl shadow-xl p-8 md:p-4 xl:p-6 border-t-4 border-emerald-600", esSuperAdministrador && "max-md:p-3")}>
           <div className={cn("flex items-center gap-3 mb-6", esSuperAdministrador && "max-md:items-start max-md:gap-2")}>
             <div className="w-12 h-12 shrink-0 bg-gradient-to-br from-emerald-500 to-emerald-700 rounded-xl flex items-center justify-center shadow-lg shadow-emerald-200">
               <UserCheck className="w-6 h-6 text-white" />
@@ -550,6 +572,19 @@ return (
                     />
                 </div>
             </div>
+            <div className="mt-4">
+              <Label className="mb-2 block text-sm font-semibold text-gray-700">Perfil</Label>
+              <Select value={perfilFilter} onValueChange={value => { setConsultaPendiente(true); setCurrentPage(1); setPerfilFilter(value); }}>
+                <SelectTrigger className="bg-white"><SelectValue placeholder="Todos los perfiles" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todos">Todos los perfiles</SelectItem>
+                  {perfiles.map(p => <SelectItem key={p.IdPerfilRQ} value={String(p.IdPerfilRQ)}>
+                    {[[p.CodigoPerfil, p.DescripcionPerfil].filter(Boolean).join(' - '), p.Genero && `Género: ${p.Genero}`, p.NivelEscolaridad && `Escolaridad: ${p.NivelEscolaridad}`, p.Observaciones && `Observaciones: ${p.Observaciones}`].filter(Boolean).join(' | ')}
+                  </SelectItem>)}
+                </SelectContent>
+              </Select>
+              {errorPerfiles && <p role="alert" className="text-sm text-red-600">{errorPerfiles}</p>}
+            </div>
             {/* Botón de descarga debajo de los filtros */}
             <div className="flex gap-2 mt-6">
               <Button onClick={exportToExcel} variant="outline" className="border-green-400 text-green-700 hover:bg-green-50">Descargar Excel</Button>
@@ -587,6 +622,10 @@ return (
                         <div className="rounded-lg bg-gray-50 p-2">
                           <dt className="text-xs font-semibold text-gray-500">Cargo</dt>
                           <dd className="break-words text-gray-900">{item.nombreCargo || 'No especificado'}</dd>
+                        </div>
+                        <div className="rounded-lg bg-gray-50 p-2">
+                          <dt className="text-xs font-semibold text-gray-500">Perfil / Zona</dt>
+                          <dd>{item.CodigoPerfil || "Sin asignar"} / {item.NombreZona || "Sin asignar"}</dd>
                         </div>
                         <div className="rounded-lg bg-gray-50 p-2">
                           <dt className="text-xs font-semibold text-gray-500">Fecha de registro</dt>
@@ -635,13 +674,15 @@ return (
               <table className="w-full text-sm text-left">
                 <thead className="text-xs text-gray-700 uppercase bg-gray-50 border-b">
                   <tr>
-                    <th className="px-6 py-3">Empresa</th>
-                    <th className="px-6 py-3">Nombre</th>
-                    <th className="px-6 py-3">Cédula</th>
-                    <th className="px-6 py-3">Cargo</th>
-                    <th className="px-6 py-3">Fecha Registro</th>
-                    <th className="px-6 py-3">Estado</th>
-                    <th className="px-6 py-3 text-right">Acciones</th>
+                    <th className="px-6 md:px-2 xl:px-3 py-3">Empresa</th>
+                    <th className="px-6 md:px-2 xl:px-3 py-3">Nombre</th>
+                    <th className="px-6 md:px-2 xl:px-3 py-3">Cédula</th>
+                    <th className="px-6 md:px-2 xl:px-3 py-3">Cargo</th>
+                    <th className="px-6 md:px-2 xl:px-3 py-3">Perfil</th>
+                    <th className="px-6 md:px-2 xl:px-3 py-3">Zona</th>
+                    <th className="px-6 md:px-2 xl:px-3 py-3">Fecha Registro</th>
+                    <th className="px-6 md:px-2 xl:px-3 py-3">Estado</th>
+                    <th className="px-6 md:px-2 xl:px-3 py-3 text-right">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="uppercase">
@@ -649,7 +690,7 @@ return (
                     const estadoInfo = getEstadoInfo(item.estado);
                     return (
                       <tr key={item.id} className="bg-white border-b hover:bg-gray-50 transition-colors">
-                        <td className="px-6 py-4">
+                        <td className="px-6 md:px-2 xl:px-3 py-4">
                           {(() => {
                             const empresa = obtenerEmpresaVisible(item);
 
@@ -664,13 +705,15 @@ return (
                             );
                           })()}
                         </td>
-                        <td className="px-6 py-4 font-medium text-gray-900">{item.nombres} {item.apellidos}</td>
-                        <td className="px-6 py-4 text-gray-600">{item.cedula}</td>
-                        <td className="px-6 py-4 text-gray-600">{item.nombreCargo || 'No especificado'}</td>
-                        <td className="px-6 py-4 text-gray-600 text-sm">
+                        <td className="px-6 md:px-2 xl:px-3 py-4 font-medium text-gray-900">{item.nombres} {item.apellidos}</td>
+                        <td className="px-6 md:px-2 xl:px-3 py-4 text-gray-600">{item.cedula}</td>
+                        <td className="px-6 md:px-2 xl:px-3 py-4 text-gray-600">{item.nombreCargo || 'No especificado'}</td>
+                        <td className="px-6 md:px-2 xl:px-3 py-4 text-gray-600" title={item.DescripcionPerfil}>{item.CodigoPerfil || 'Sin asignar'}</td>
+                        <td className="px-6 md:px-2 xl:px-3 py-4 text-gray-600">{item.NombreZona || 'Sin asignar'}</td>
+                        <td className="px-6 md:px-2 xl:px-3 py-4 text-gray-600 text-sm">
                             {item.fechaRegistro ? new Date(item.fechaRegistro).toLocaleDateString() : '-'}
                         </td>
-                        <td className="px-6 py-4">
+                        <td className="px-6 md:px-2 xl:px-3 py-4">
                           {estadoInfo.label ? (
                             <span className={cn("inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold cursor-pointer", estadoInfo.color)} onClick={() => handleStatusChangeRequest(item, item.estado)}>
                               {estadoInfo.icon && <estadoInfo.icon className="w-3 h-3" />}
@@ -680,12 +723,12 @@ return (
                             <span className="text-gray-500">Desconocido</span>
                           )}
                         </td>
-                        <td className="px-6 py-4">
-                          <div className="flex items-center justify-end gap-2">
+                        <td className="px-6 md:px-2 xl:px-3 py-4">
+                          <div className="flex items-center justify-end gap-2 md:flex-wrap">
                             <Button
                               variant="outline"
                               size="icon"
-                              className="h-8 w-8 rounded-lg border-blue-200 text-blue-600 hover:bg-blue-50"
+                              className="h-8 w-8 shrink-0 rounded-lg border-blue-200 text-blue-600 hover:bg-blue-50"
                               title="Ver Detalle Completo"
                               onClick={() => openDetailModal(item)}
                             >
@@ -719,7 +762,7 @@ return (
                   )})}
                   {currentItems.length === 0 && !cargandoListado && !error && (
                     <tr>
-                        <td colSpan="7" className="px-6 py-8 text-center text-gray-500">
+                        <td colSpan="9" className="px-6 py-8 text-center text-gray-500">
                             <div className="flex flex-col items-center gap-3">
                                 <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center">
                                     <Search className="w-8 h-8 text-gray-400" />
@@ -773,7 +816,7 @@ return (
       {/* New Comprehensive Detail Modal */}
       <AspiranteDetailModal 
         isOpen={detailModalState.isOpen}
-        onClose={() => setDetailModalState({ isOpen: false, aspirante: null })}
+        onClose={() => { setDetailModalState({ isOpen: false, aspirante: null }); loadAspirantes(); }}
         aspirante={detailModalState.aspirante}
         onSave={handleDetailSave}
       />

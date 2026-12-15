@@ -27,31 +27,12 @@ const FORMULARIO_INICIAL = {
   idCiudad: "",
   ciudadOtro: "",
   idTipoContrato: "",
-  turno: "",
+  duracionContratoMeses: "",
   idMotivoVacanteRQ: "",
   cantidadSolicitada: "1",
   idEmpresaContratante: "",
   observacionCliente: "",
 };
-
-const TURNOS = [
-  { value: "DIURNO", label: "Diurno" },
-  {
-    value: "DIURNO - MAÑANA Y TARDE",
-    label: "Diurno - Mañana y Tarde",
-  },
-  { value: "NOCTURNO", label: "Nocturno" },
-  { value: "ROTATIVO", label: "Rotativos" },
-];
-
-const CIUDADES_RQ_PERMITIDAS = [
-  { id: "10", label: "Bogotá" },
-  { id: "14", label: "Cajicá" },
-  { id: "29", label: "Facatativá" },
-  { id: "33", label: "Funza" },
-  { id: "62", label: "Mosquera" },
-  { id: "103", label: "Tocancipá" },
-];
 
 const CIUDAD_OTRO = "OTRO";
 
@@ -536,16 +517,30 @@ const OperacionesRequisicionPersonalView = () => {
     formularioRef.current = {
       ...formularioRef.current,
       [campo]: valor,
+      ...(campo === "idTipoContrato" ? { duracionContratoMeses: "" } : {}),
     };
 
     setFormulario((actual) => ({
       ...actual,
       [campo]: valor,
+      ...(campo === "idTipoContrato" ? { duracionContratoMeses: "" } : {}),
     }));
 
     setMensaje("");
     setTipoMensaje("info");
   };
+
+  const ciudadesRQ = useMemo(() => {
+    const ciudades = new Map();
+    for (const ciudad of catalogos.ciudades) {
+      const id = String(obtenerValor(ciudad, ["IdCiudad", "idCiudad"])).trim();
+      const label = String(obtenerValor(ciudad, ["NombreCiudad", "Nombre", "Ciudad", "nombreCiudad", "nombre", "ciudad", "label"])).trim();
+      if (id && label && id !== CIUDAD_OTRO) ciudades.set(id, { id, label });
+    }
+    return [...ciudades.values()].sort((a, b) =>
+      a.label.localeCompare(b.label, "es-CO", { sensitivity: "base" })
+    );
+  }, [catalogos.ciudades]);
 
   const perfilSeleccionado = useMemo(
     () =>
@@ -618,6 +613,12 @@ const OperacionesRequisicionPersonalView = () => {
       return "Debes seleccionar la ciudad.";
     }
 
+    if (datos.idCiudad !== CIUDAD_OTRO && !ciudadesRQ.some(
+      (ciudad) => ciudad.id === String(datos.idCiudad)
+    )) {
+      return "Debes seleccionar una ciudad habilitada de la lista.";
+    }
+
     if (
       datos.idCiudad === CIUDAD_OTRO &&
       !String(datos.ciudadOtro || "").trim()
@@ -629,8 +630,8 @@ const OperacionesRequisicionPersonalView = () => {
       return "Debes seleccionar el tipo de contrato.";
     }
 
-    if (!datos.turno) {
-      return "Debes seleccionar el horario.";
+    if (String(datos.idTipoContrato) === "2" && !["2", "4", "6", "12"].includes(String(datos.duracionContratoMeses))) {
+      return "Debes seleccionar la duración del contrato.";
     }
 
     if (!datos.idMotivoVacanteRQ) {
@@ -702,7 +703,9 @@ const OperacionesRequisicionPersonalView = () => {
         "IdTipoContrato",
         datosFormulario.idTipoContrato
       );
-      body.append("Turno", datosFormulario.turno);
+      if (String(datosFormulario.idTipoContrato) === "2") {
+        body.append("DuracionContratoMeses", datosFormulario.duracionContratoMeses);
+      }
       body.append(
         "IdMotivoVacanteRQ",
         datosFormulario.idMotivoVacanteRQ
@@ -1046,28 +1049,11 @@ const OperacionesRequisicionPersonalView = () => {
                           Selecciona una ciudad
                         </option>
 
-                        {CIUDADES_RQ_PERMITIDAS.map((ciudadPermitida) => {
-                          const existeEnCatalogo = catalogos.ciudades.some(
-                            (ciudad) =>
-                              String(
-                                obtenerValor(ciudad, [
-                                  "IdCiudad",
-                                  "idCiudad",
-                                ])
-                              ) === ciudadPermitida.id
-                          );
-
-                          if (!existeEnCatalogo) return null;
-
-                          return (
-                            <option
-                              key={ciudadPermitida.id}
-                              value={ciudadPermitida.id}
-                            >
-                              {ciudadPermitida.label}
-                            </option>
-                          );
-                        })}
+                        {ciudadesRQ.map((ciudad) => (
+                          <option key={ciudad.id} value={ciudad.id}>
+                            {ciudad.label}
+                          </option>
+                        ))}
 
                         <option value={CIUDAD_OTRO}>Otro</option>
                       </CampoSelect>
@@ -1136,29 +1122,14 @@ const OperacionesRequisicionPersonalView = () => {
                       })}
                     </CampoSelect>
 
-                    <CampoSelect
-                      id="rq-turno"
-                      label="Horario"
-                      value={formulario.turno}
-                      onChange={(valor) =>
-                        actualizarCampo("turno", valor)
-                      }
-                      required
-                    >
-                      <option value="">
-                        Selecciona un horario
-                      </option>
-
-                      {TURNOS.map((turno) => (
-                        <option
-                          key={turno.value}
-                          value={turno.value}
-                        >
-                          {turno.label}
-                        </option>
-                      ))}
-                    </CampoSelect>
-
+                    {String(formulario.idTipoContrato) === "2" && (
+                      <CampoSelect id="rq-duracion" label="Duración del contrato"
+                        value={formulario.duracionContratoMeses}
+                        onChange={(valor) => actualizarCampo("duracionContratoMeses", valor)} required>
+                        <option value="">Selecciona la duración</option>
+                        {[2, 4, 6, 12].map((meses) => <option key={meses} value={String(meses)}>{meses} MESES</option>)}
+                      </CampoSelect>
+                    )}
                     <CampoSelect
                       id="rq-motivo"
                       label="Motivo de la vacante"

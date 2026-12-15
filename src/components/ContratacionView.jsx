@@ -538,6 +538,7 @@ const RegistroContratacionModal = ({
   bancosLabelToId = {},
   tiposLabelToId = {},
   idTipoContratoRQ = null,
+  duracionContratoRQ = null,
 }) => {
   const [fechaIngreso, setFechaIngreso] = useState('');
   const [fechaIngresoProtegida, setFechaIngresoProtegida] = useState(false);
@@ -610,6 +611,9 @@ const RegistroContratacionModal = ({
             const contratoPersistido = fromDb.IdTipoContrato;
             setTipoContrato(contratoPersistido !== null && contratoPersistido !== undefined && contratoPersistido !== ''
               ? String(contratoPersistido) : (idTipoContratoRQ != null ? String(idTipoContratoRQ) : ''));
+            if (Number(contratoPersistido ?? idTipoContratoRQ) === 2 && !fromDb.FechaVencimientoContrato && [2, 4, 6, 12].includes(Number(duracionContratoRQ))) {
+              setDuracionMesesContrato(String(duracionContratoRQ));
+            }
             setRiesgoLaboral(fromDb.RiesgoLaboral || '');
             setFechaVencimientoContrato(
               fromDb.FechaVencimientoContrato
@@ -653,7 +657,10 @@ const RegistroContratacionModal = ({
       // SOLO precargar el tipo de contrato. Todos los demás campos
       // permanecen vacíos para que Contratación los diligencie.
       if (idTipoContratoRQ !== null && idTipoContratoRQ !== undefined && String(idTipoContratoRQ).trim() !== '') {
-        if (!cancel) setTipoContrato(String(idTipoContratoRQ));
+        if (!cancel) {
+          setTipoContrato(String(idTipoContratoRQ));
+          if (Number(idTipoContratoRQ) === 2 && [2, 4, 6, 12].includes(Number(duracionContratoRQ))) setDuracionMesesContrato(String(duracionContratoRQ));
+        }
         return;
       }
 
@@ -678,7 +685,7 @@ const RegistroContratacionModal = ({
     precargar();
     return () => { cancel = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [aspirante, isOpen, bancosLabelToId, tiposLabelToId, idTipoContratoRQ]);
+  }, [aspirante, isOpen, bancosLabelToId, tiposLabelToId, idTipoContratoRQ, duracionContratoRQ]);
 
   useEffect(() => {
     // IdTipoContrato = 2 corresponde a Término Fijo.
@@ -1541,6 +1548,7 @@ const ContratacionView = () => {
           empresas[id] = {
             IdEmpresaContratante: dato.IdEmpresaContratante,
             IdTipoContratoRQ: dato.IdTipoContrato ?? null,
+            DuracionContratoRQ: dato.DuracionContratoMeses ?? null,
             EmpresaContratanteCodigo: dato.CodigoEmpresaContratante,
             EmpresaContratanteNombre: dato.NombreEmpresaContratante,
           };
@@ -2833,6 +2841,7 @@ const currentIdsKey = currentItems
         onClose={() => setRegistroModalState({ isOpen: false, aspirante: null })}
         aspirante={registroModalState.aspirante}
         idTipoContratoRQ={empresasPorRQ[String(getIdRegistroPersonal(registroModalState.aspirante))]?.IdTipoContratoRQ ?? null}
+        duracionContratoRQ={empresasPorRQ[String(getIdRegistroPersonal(registroModalState.aspirante))]?.DuracionContratoRQ ?? null}
         onSave={handleRegistroSave}
         bancosOptions={bancosOptions}
         tiposContratoOptions={tiposContratoOptions}
