@@ -531,12 +531,47 @@ const perteneceAPestana = (estadoOriginal, pestana) => {
 };
 
 
-const PanelLiquidacionIncapacidad = ({ idIncapacidad, estado, revision, bloqueado, esProrroga, idEvento }) => {
+const PanelLiquidacionIncapacidad = ({ idIncapacidad, estado, revision, bloqueado, esProrroga, idEvento, puedeGestionar, onPendiente }) => {
   const [abierto, setAbierto] = useState(false);
   const [accion, setAccion] = useState(null);
   const [resultado, setResultado] = useState(null);
   const [error, setError] = useState('');
   const [cargando, setCargando] = useState(false);
+  const [empresa, setEmpresa] = useState('');
+  const [entidad, setEntidad] = useState('');
+  const [guardando, setGuardando] = useState(false);
+  const [mensaje, setMensaje] = useState('');
+  const editable = puedeGestionar && estado === 'REGISTRADA';
+  const manual = editable && accion?.tipo === 'simular' && resultado?.ContextoCalculo;
+  const sucio = !!manual && (empresa !== String(resultado.Resultado.ValorEmpresa) || entidad !== String(resultado.Resultado.ValorEntidad));
+  useEffect(() => { onPendiente(!!(sucio || guardando || (manual && resultado.ErrorAjuste))); return () => onPendiente(false); }, [sucio, guardando, manual, resultado, onPendiente]);
+  const cargarValores = (data) => {
+    setResultado(data);
+    setEmpresa(String(data.Resultado?.ValorEmpresa ?? ''));
+    setEntidad(String(data.Resultado?.ValorEntidad ?? ''));
+  };
+  const gestionarAjuste = async (method) => {
+    if (!manual || guardando || bloqueado) return;
+    if (method === 'PUT' && ![empresa, entidad].every(v => /^\d{1,14}(\.\d{1,2})?$/.test(v))) {
+      setError('Ingrese valores no negativos con máximo dos decimales.'); return;
+    }
+    setGuardando(true); setError(''); setMensaje('');
+    try {
+      const token = localStorage.getItem('token');
+      const query = esProrroga && idEvento ? `?id_evento=${encodeURIComponent(idEvento)}` : '';
+      const url = `${API_BASE_URL}/nomina-incapacidades/${encodeURIComponent(idIncapacidad)}/liquidacion/ajuste-manual${query}`;
+      const headers = { Accept: 'application/json', 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
+      const response = await fetch(url, { method, headers, ...(method === 'PUT' ? {body: JSON.stringify({valor_empresa: empresa, valor_entidad: entidad, contexto_calculo: resultado.ContextoCalculo})} : {}) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'No fue posible gestionar el ajuste.');
+      if (method === 'DELETE') {
+        setAccion({tipo: 'simular'});
+        setResultado(null);
+      } else cargarValores(data);
+      setMensaje(method === 'DELETE' ? 'Cálculo automático restablecido.' : 'Ajuste manual guardado. Pendiente de aprobación.');
+    } catch (err) { setError(err.message); } finally { setGuardando(false); }
+  };
+
   useEffect(() => {
     if (!abierto || !accion || bloqueado || (accion.tipo === 'simular' && esProrroga && !idEvento)) {
       setCargando(false);
@@ -548,7 +583,7 @@ const PanelLiquidacionIncapacidad = ({ idIncapacidad, estado, revision, bloquead
     setCargando(true);
     setResultado(null);
     setError('');
-    const rutas = { vigente: 'liquidacion', historial: 'liquidaciones/historial', simular: 'liquidacion/simular' };
+    const rutas = { vigente: 'liquidacion', historial: 'liquidaciones/historial', simular: editable ? 'liquidacion/ajuste-manual' : 'liquidacion/simular' };
     const token = localStorage.getItem('token');
     const query = accion.tipo === 'simular' && esProrroga && idEvento ? `?id_evento=${encodeURIComponent(idEvento)}` : '';
     fetch(`${API_BASE_URL}/nomina-incapacidades/${encodeURIComponent(idIncapacidad)}/${rutas[accion.tipo]}${query}`, {
@@ -557,14 +592,14 @@ const PanelLiquidacionIncapacidad = ({ idIncapacidad, estado, revision, bloquead
     }).then(async (response) => {
       const data = await response.json();
       if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'No fue posible consultar la liquidación.');
-      if (!controller.signal.aborted) setResultado(data);
+      if (!controller.signal.aborted) cargarValores(data);
     }).catch((err) => {
       if (!controller.signal.aborted) setError(err.message);
     }).finally(() => {
       if (!controller.signal.aborted) setCargando(false);
     });
     return () => controller.abort();
-  }, [abierto, accion, idIncapacidad, revision, bloqueado, esProrroga, idEvento]);
+  }, [abierto, accion, idIncapacidad, revision, bloqueado, esProrroga, idEvento, editable]);
   const moneda = (v) => v == null ? 'Sin información' : formatearMonedaColombia(v);
   const total = (r) => {
     if (r.ValorTotal != null) return moneda(r.ValorTotal);
@@ -632,21 +667,38 @@ const PanelLiquidacionIncapacidad = ({ idIncapacidad, estado, revision, bloquead
     </div>
   );
   return <section className="rounded-2xl border bg-white p-5">
-    <button type="button" className="flex w-full items-center justify-between font-bold text-emerald-700" aria-expanded={abierto} onClick={() => { setAbierto(!abierto); setAccion(null); setResultado(null); setError(''); setCargando(false); }}>
+    <button type="button" className="flex w-full items-center justify-between font-bold text-emerald-700" aria-expanded={abierto} disabled={guardando || sucio} onClick={() => { setAbierto(!abierto); setAccion(null); setResultado(null); setError(''); setCargando(false); }}>
       <span className="flex items-center gap-2"><FileSpreadsheet className="h-5 w-5" /> Liquidación de incapacidad</span><ChevronDown className={`h-5 w-5 ${abierto ? 'rotate-180' : ''}`} />
     </button>
     {abierto && <div className="mt-4 space-y-3">
       {bloqueado ? <p className="text-sm text-gray-600">Guarde los cambios antes de consultar.</p> : <>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" disabled={cargando} onClick={() => { setResultado(null); setError(''); setAccion({ tipo: 'vigente' }); }}>Liquidación vigente</Button>
-          <Button variant="outline" disabled={cargando} onClick={() => { setResultado(null); setError(''); setAccion({ tipo: 'historial' }); }}>Historial</Button>
-          {estado === 'REGISTRADA' && <Button variant="outline" disabled={cargando || (esProrroga && !idEvento)} onClick={() => { setResultado(null); setError(''); setAccion({ tipo: 'simular' }); }}>Calcular liquidación</Button>}
+          <Button variant="outline" disabled={cargando || guardando || sucio} onClick={() => { setResultado(null); setError(''); setAccion({ tipo: 'vigente' }); }}>Liquidación vigente</Button>
+          <Button variant="outline" disabled={cargando || guardando || sucio} onClick={() => { setResultado(null); setError(''); setAccion({ tipo: 'historial' }); }}>Historial</Button>
+          {estado === 'REGISTRADA' && <Button variant="outline" disabled={cargando || guardando || sucio || (esProrroga && !idEvento)} onClick={() => { setResultado(null); setError(''); setAccion({ tipo: 'simular' }); }}>Calcular liquidación</Button>}
         </div>
         {estado === 'REGISTRADA' && esProrroga && !idEvento && <p className="text-sm text-amber-800">Confirma la incapacidad anterior para calcular la liquidación.</p>}
         {cargando && <p role="status">Consultando información financiera…</p>}
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         {resultado && accion?.tipo === 'vigente' && (resultado.LiquidacionVigente?.Liquidacion ? <><p className="text-sm font-semibold text-emerald-700">Liquidación aprobada por Nómina.</p>{resumen(resultado.LiquidacionVigente.Liquidacion)}{tramos(resultado.LiquidacionVigente.Detalle)}</> : <p>No existe liquidación vigente.</p>)}
-        {resultado && accion?.tipo === 'simular' && resultado.Resultado && <><p className="text-sm text-amber-800">La liquidación preliminar es informativa. No autoriza pagos ni recobros.</p><p className="font-semibold text-amber-800">Liquidación preliminar — pendiente de aprobación</p>{resumen(resultado.Resultado, resultado)}{tramos(resultado.Resultado.Detalle)}</>}
+        {resultado && accion?.tipo === 'simular' && resultado.Resultado && <><p className="text-sm text-amber-800">La liquidación preliminar es informativa. No autoriza pagos ni recobros.</p><p className="font-semibold text-amber-800">Liquidación preliminar — pendiente de aprobación</p>{resumen(resultado.Resultado, resultado)}{tramos(resultado.Resultado.Detalle)}
+          {manual && <div className="space-y-3 rounded-lg border p-4">
+            <h4 className="font-semibold">Ajuste manual de valores</h4>
+            <p className="text-sm text-gray-600">Los días y el salario no cambian. Guarda los valores antes de aprobar.</p>
+            {resultado.ErrorAjuste && <p role="alert" className="text-red-700">{resultado.ErrorAjuste}</p>}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-sm">Valor empresa<input className="mt-1 w-full rounded border p-2" inputMode="decimal" value={empresa} disabled={guardando || !resultado.Resultado.DiasEmpresa} onChange={e => setEmpresa(e.target.value)} /></label>
+              <label className="text-sm">Valor entidad (EPS / ARL)<input className="mt-1 w-full rounded border p-2" inputMode="decimal" value={entidad} disabled={guardando || !resultado.Resultado.Detalle?.some(t => t.ResponsablePago === 'EPS')} onChange={e => setEntidad(e.target.value)} /></label>
+            </div>
+            <p className="text-sm">Total preliminar: {empresa !== '' && entidad !== '' && Number.isFinite(Number(empresa)+Number(entidad)) ? moneda(Number(empresa)+Number(entidad)) : '—'}</p>
+            <p className="text-xs text-gray-600">Original: empresa {moneda(resultado.Original?.ValorEmpresa)} · entidad {moneda(resultado.Original?.ValorEntidad)}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" disabled={guardando || (!sucio && !resultado.ErrorAjuste)} onClick={() => gestionarAjuste('PUT')}>Guardar ajuste manual</Button>
+              <Button type="button" variant="outline" disabled={guardando || (!sucio && !resultado.AjusteManual)} onClick={() => gestionarAjuste('DELETE')}>Restablecer cálculo automático</Button>
+            </div>
+            {mensaje && <p role="status" className="text-sm text-emerald-700">{mensaje}</p>}
+          </div>}
+</>}
         {resultado && accion?.tipo === 'historial' && (resultado.Historial?.length ? resultado.Historial.map(r => <div key={r.IdIncapacidadLiquidacion} className="space-y-2 rounded-lg border p-3"><p className="font-semibold">Versión {r.Version} — {r.Vigente ? 'Vigente' : 'Histórica'}</p>{resumen(r)}<p className="text-xs text-gray-600">{r.MotivoLiquidacion} · {r.CreadoPor} · {formatearFechaHoraColombia(r.FechaCreacion)}</p></div>) : <p>No existen liquidaciones registradas en el historial.</p>)}
       </>}
     </div>}
@@ -657,6 +709,7 @@ const NominaIncapacidadesView = () => {
   const { user } = useAuth();
   const puedeGestionar = ['Nómina', 'Nomina', 'Administrador'].includes(String(user?.role || '').trim()) &&
     !(Array.isArray(user?.roles_ids) && user.roles_ids.some(id => String(id) === '5'));
+  const [ajustePendiente, setAjustePendiente] = useState(false);
   const [incapacidades, setIncapacidades] = useState([]);
   const [incapacidadSeleccionada, setIncapacidadSeleccionada] = useState(null);
 
@@ -1613,6 +1666,7 @@ const NominaIncapacidadesView = () => {
 
 
   const aprobarIncapacidad = async () => {
+    if (ajustePendiente) { setErrorCarga("Guarda o restablece el ajuste manual antes de aprobar."); return; }
     if (!puedeGestionar) return;
     const idIncapacidad = incapacidadSeleccionada?.idIncapacidad;
     if (!idIncapacidad) return;
@@ -3871,6 +3925,8 @@ const NominaIncapacidadesView = () => {
               )}
               <PanelLiquidacionIncapacidad
                 key={`${incapacidadSeleccionada.idIncapacidad}-${incapacidadSeleccionada.fechaActualizacion}-${incapacidadSeleccionada.estado}-${eventoValido?.IdIncapacidadEvento ?? 'sin-evento'}`}
+                puedeGestionar={puedeGestionar}
+                onPendiente={setAjustePendiente}
                 idIncapacidad={incapacidadSeleccionada.idIncapacidad}
                 estado={incapacidadSeleccionada.estado}
                 revision={incapacidadSeleccionada.fechaActualizacion}
@@ -4056,7 +4112,7 @@ const NominaIncapacidadesView = () => {
                       <Button
                         type="button"
                         onClick={aprobarIncapacidad}
-                        disabled={procesandoGestion || cargandoDetalle || hayCambiosDatosIncapacidad || (incapacidadSeleccionada.esProrroga && (!eventoValido || !continuidadConfirmada))}
+                        disabled={ajustePendiente || procesandoGestion || cargandoDetalle || hayCambiosDatosIncapacidad || (incapacidadSeleccionada.esProrroga && (!eventoValido || !continuidadConfirmada))}
                         className="bg-emerald-600 text-white hover:bg-emerald-700"
                       >
                         {procesandoGestion ? (
