@@ -59,6 +59,7 @@ import PQRFView from "@/components/PQRFView";
 import PQRFGeneralView from "@/components/PQRFGeneralView";
 import PQRFPublicaPage from "@/pages/PQRFPublicaPage";
 import AdministracionSNCView from "@/components/AdministracionSNCView";
+import ReasignacionSNCView from "@/components/ReasignacionSNCView";
 import AdministracionPQRFView from "@/components/AdministracionPQRFView";
 
 
@@ -653,6 +654,7 @@ function App() {
           />
 
           <Route path="salidas-no-conformes/administracion" element={<SoloSuperAdminRoute><AdministracionSNCView /></SoloSuperAdminRoute>} />
+          <Route path="salidas-no-conformes/reasignacion" element={<SoloSuperAdminRoute><ReasignacionSNCView /></SoloSuperAdminRoute>} />
 
           <Route
             path="admin/crear-usuario"
