@@ -69,6 +69,9 @@ import { crearCargo as crearCargoApi } from '../../services/cargosServiceApi';
 import { GetObservacionesExperienciaLaboral, GetContextoLaboralSeleccion, GuardarContextoLaboralSeleccion } from "../../services/experiencia_laboral";
 
 
+// Ocultar temporalmente la creación de clientes desde Selección.
+const MOSTRAR_CREAR_CLIENTE_EN_SELECCION = false;
+
 // Requisitos obligatorios para adjuntar documentos
 const requisitosObligatorios = [
   { id: 3, label: 'Hoja de vida' },
@@ -6071,21 +6074,23 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
 
                                  {/* CLIENTE */}
                                  <div className="space-y-2 min-w-0">
-                                    <div className="flex items-center justify-between gap-2">
+                                    <div className="flex min-h-7 items-center justify-between gap-2">
                                        <Label>Cliente</Label>
-                                       <Button
-                                          type="button"
-                                          variant="ghost"
-                                          size="sm"
-                                          className="h-7 px-2 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50"
-                                          onClick={() => {
-                                             setNuevoClienteNombre('');
-                                             setCrearClienteOpen(true);
-                                          }}
-                                       >
-                                          <Plus className="h-4 w-4 mr-1" />
-                                          Crear cliente
-                                       </Button>
+                                       {MOSTRAR_CREAR_CLIENTE_EN_SELECCION && (
+                                          <Button
+                                             type="button"
+                                             variant="ghost"
+                                             size="sm"
+                                             className="h-7 px-2 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50"
+                                             onClick={() => {
+                                                setNuevoClienteNombre('');
+                                                setCrearClienteOpen(true);
+                                             }}
+                                          >
+                                             <Plus className="h-4 w-4 mr-1" />
+                                             Crear cliente
+                                          </Button>
+                                       )}
                                     </div>
 
                                     <Select
