@@ -750,6 +750,7 @@ const Sidebar = ({
                   ]
                 : []),
               ...(esSuperAdministrador ? [{ to: "/pqrf/administracion", label: "Inhabilitar PQRF" }] : []),
+              ...(esSuperAdministrador ? [{ to: "/pqrf/reasignacion", label: "Reasignar PQRF" }] : []),
             ],
           },
         ]

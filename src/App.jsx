@@ -61,6 +61,7 @@ import PQRFPublicaPage from "@/pages/PQRFPublicaPage";
 import AdministracionSNCView from "@/components/AdministracionSNCView";
 import ReasignacionSNCView from "@/components/ReasignacionSNCView";
 import AdministracionPQRFView from "@/components/AdministracionPQRFView";
+import ReasignacionPQRFView from "@/components/ReasignacionPQRFView";
 
 
 // Los administrativos sin permisos operativos pueden navegar a Gestión SNC y PQRF.
@@ -637,6 +638,7 @@ function App() {
           />
 
           <Route path="pqrf/administracion" element={<SoloSuperAdminRoute><AdministracionPQRFView /></SoloSuperAdminRoute>} />
+          <Route path="pqrf/reasignacion" element={<SoloSuperAdminRoute><ReasignacionPQRFView /></SoloSuperAdminRoute>} />
 
           {/* SALIDAS NO CONFORMES */}
           <Route
