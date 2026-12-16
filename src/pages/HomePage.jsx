@@ -10,11 +10,25 @@ import { cn } from '@/lib/utils';
 const HomePage = () => {
   const { user } = useAuth();
   const location = useLocation();
-  const esVistaGeneralAncha = ['/salidas-no-conformes/general', '/pqrf/general'].includes(location.pathname);
+  const esVistaGeneralAncha =
+    ['/salidas-no-conformes/general', '/pqrf/general'].includes(location.pathname) ||
+    location.pathname === '/comercial' ||
+    location.pathname.startsWith('/comercial/');
 
   const isOperaciones = user?.role === 'Operaciones';
   const esContabilidad = location.pathname.startsWith('/contabilidad');
-  const menuMovilEspecial = isOperaciones || esContabilidad;
+  const esComercial =
+    location.pathname === '/comercial' ||
+    location.pathname.startsWith('/comercial/');
+
+  const menuMovilEspecial =
+    isOperaciones || esContabilidad || esComercial;
+
+  const nombreMenu = esComercial
+    ? 'Comercial'
+    : isOperaciones
+      ? 'Operaciones'
+      : 'Contabilidad';
 
   // Mantener el estado inicial original para los modulos existentes.
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
@@ -32,7 +46,7 @@ const HomePage = () => {
 
       setIsMobile(mobile);
 
-      // El menu movil especial solo aplica a Operaciones y Contabilidad.
+      // El menu movil especial solo aplica a Operaciones, Contabilidad y Comercial.
       if (menuMovilEspecial && mobile) {
         setIsSidebarOpen(false);
       }
@@ -68,7 +82,7 @@ const HomePage = () => {
       {menuMovilEspecial && isMobile && isSidebarOpen && (
         <button
           type="button"
-          aria-label={isOperaciones ? 'Cerrar menú de Operaciones' : 'Cerrar menú de Contabilidad'}
+          aria-label={`Cerrar menú de ${nombreMenu}`}
           onClick={closeMobileSidebar}
           className="fixed inset-0 z-20 bg-black/45"
         />
@@ -85,7 +99,7 @@ const HomePage = () => {
           type="button"
           size="icon"
           onClick={toggleSidebar}
-          aria-label={isOperaciones ? 'Abrir menú de Operaciones' : 'Abrir menú de Contabilidad'}
+          aria-label={`Abrir menú de ${nombreMenu}`}
           title="Abrir menú"
           className="fixed left-3 top-3 z-20 h-11 w-11 rounded-xl bg-emerald-900 text-white shadow-lg hover:bg-emerald-800"
         >

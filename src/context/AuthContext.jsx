@@ -38,6 +38,7 @@ export const AuthProvider = ({ children }) => {
     localStorage.removeItem('id_usuario')
     localStorage.removeItem('roles')
     localStorage.removeItem('roles_ids')
+    localStorage.removeItem('permisos')
     localStorage.removeItem('aspiranteDetalle')
     setIsAuthenticated(false);
     setUser(null);

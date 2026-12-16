@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/dialog';
 
 import { toast } from '@/components/ui/use-toast';
+import { usePermisosComercial } from '@/components/comercial/PermisosComercial';
 
 import {
   getAvailableRoles,
@@ -49,6 +50,7 @@ import {
 
 
 const UpdateUserView = () => {
+  const { puedeAsignarPermisos } = usePermisosComercial();
   const [users, setUsers] = useState([]);
   const [areas, setAreas] = useState([]);
   const [areasError, setAreasError] = useState('');
@@ -1076,6 +1078,10 @@ const UpdateUserView = () => {
 
                     {permissions.map((permission) => {
 
+                      const permisoComercialBloqueado =
+                        permission.code === 'COMERCIAL_LEAD_CREAR' &&
+                        !puedeAsignarPermisos;
+
                       const isChecked =
                         Array.isArray(selectedUser.permissions) &&
                         selectedUser.permissions.includes(
@@ -1092,8 +1098,9 @@ const UpdateUserView = () => {
                             type="checkbox"
                             className="mt-1 h-4 w-4 rounded border-gray-300"
                             checked={isChecked}
-                            disabled={isSaving}
+                            disabled={isSaving || permisoComercialBloqueado}
                             onChange={(e) => {
+                              if (isSaving || permisoComercialBloqueado) return;
 
                               const currentPermissions =
                                 Array.isArray(selectedUser.permissions)

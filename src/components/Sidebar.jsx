@@ -16,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/context/AuthContext";
 import { usePermisosContabilidad } from "@/components/contabilidad/PermisosContabilidad";
+import { usePermisosComercial } from "@/components/comercial/PermisosComercial";
 import { cn } from "@/lib/utils";
 
 const Sidebar = ({
@@ -25,6 +26,7 @@ const Sidebar = ({
 }) => {
   const { logout, user } = useAuth();
   const { puedeConsultar } = usePermisosContabilidad();
+  const { puedeAcceder: puedeAccederComercial } = usePermisosComercial();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -631,6 +633,11 @@ const Sidebar = ({
 
   const navItems = [
     ...baseNavItems,
+    ...(puedeAccederComercial ? [{
+      label: "Comercial",
+      icon: LayoutDashboard,
+      children: [{ to: "/comercial/leads", label: "Creación de Leads" }],
+    }] : []),
     ...(puedeConsultar ? [{
       label: "Contabilidad",
       icon: Calculator,
@@ -778,7 +785,9 @@ const Sidebar = ({
               : "mb-0 h-0 opacity-0"
           )}
         >
-          Talento Humano
+          {location.pathname === "/comercial" || location.pathname.startsWith("/comercial/")
+            ? "Comercial"
+            : "Talento Humano"}
         </div>
 
         {navItems.map((item) => {

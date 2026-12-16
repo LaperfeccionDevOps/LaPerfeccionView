@@ -12,6 +12,10 @@ import { Helmet } from "react-helmet";
 import { Toaster } from "@/components/ui/toaster";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
+import { PermisosComercialProvider } from "@/components/comercial/PermisosComercial";
+import ComercialRoute from "@/components/comercial/ComercialRoute";
+import ComercialHomePage from "@/pages/ComercialHomePage";
+import CreacionLeadsView from "@/components/comercial/CreacionLeadsView";
 
 import LoginPage from "@/pages/LoginPage";
 import HomePage from "@/pages/HomePage";
@@ -77,6 +81,9 @@ const AccesoAdministrativoSNC = ({ children }) => {
 
   const { cargando, puedeConsultar } = usePermisosContabilidad();
   const rutaContabilidad = location.pathname.startsWith("/contabilidad/");
+  const rutaComercial = location.pathname === "/comercial" || location.pathname.startsWith("/comercial/");
+  // Las rutas comerciales aplican su propia protección, incluso ante errores de consulta.
+  if (soloSNC && rutaComercial) return children;
   if (soloSNC && rutaContabilidad && cargando) {
     return <p role="status">Consultando permisos de Contabilidad...</p>;
   }
@@ -101,6 +108,9 @@ const RoleBasedRedirect = () => {
       : [];
 
   switch (user.role) {
+    case "Comercial":
+      return <Navigate to="/comercial" replace />;
+
     case "Aspirante":
       return <Navigate to="/aspirantes" replace />;
 
@@ -388,9 +398,11 @@ function App() {
           element={
             <ProtectedRoute>
               <PermisosContabilidadProvider>
-                <AccesoAdministrativoSNC>
-                  <HomePage />
-                </AccesoAdministrativoSNC>
+                <PermisosComercialProvider>
+                  <AccesoAdministrativoSNC>
+                    <HomePage />
+                  </AccesoAdministrativoSNC>
+                </PermisosComercialProvider>
               </PermisosContabilidadProvider>
             </ProtectedRoute>
           }
@@ -595,6 +607,25 @@ function App() {
 
           <Route path="salidas-no-conformes/administracion" element={<SoloSuperAdminRoute><AdministracionSNCView /></SoloSuperAdminRoute>} />
 
+
+          {/* COMERCIAL */}
+          <Route
+            path="comercial"
+            element={
+              <ComercialRoute>
+                <ComercialHomePage />
+              </ComercialRoute>
+            }
+          />
+
+          <Route
+            path="comercial/leads"
+            element={
+              <ComercialRoute>
+                <CreacionLeadsView />
+              </ComercialRoute>
+            }
+          />
 
           {/* CONTABILIDAD */}
           <Route
