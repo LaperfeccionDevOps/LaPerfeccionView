@@ -16,6 +16,7 @@ import { PermisosComercialProvider } from "@/components/comercial/PermisosComerc
 import ComercialRoute from "@/components/comercial/ComercialRoute";
 import ComercialHomePage from "@/pages/ComercialHomePage";
 import CreacionLeadsView from "@/components/comercial/CreacionLeadsView";
+import IndicadoresComerciales from "@/components/comercial/IndicadoresComerciales";
 
 import LoginPage from "@/pages/LoginPage";
 import HomePage from "@/pages/HomePage";
@@ -623,6 +624,15 @@ function App() {
             element={
               <ComercialRoute>
                 <CreacionLeadsView />
+              </ComercialRoute>
+            }
+          />
+
+          <Route
+            path="comercial/indicadores"
+            element={
+              <ComercialRoute permiso="puedeConsultar">
+                <IndicadoresComerciales />
               </ComercialRoute>
             }
           />

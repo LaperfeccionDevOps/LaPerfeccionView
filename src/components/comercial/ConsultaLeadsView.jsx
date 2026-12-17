@@ -8,6 +8,7 @@ const estados = [
   ['COTIZADO', 'Cotizado'], ['GANADA', 'Ganada'], ['PERDIDA', 'Perdida'],
   ['CANCELADA', 'Cancelada'], ['NO_COTIZADO', 'No cotizado'],
 ];
+const estadosGestionables = new Set(['PENDIENTE_COTIZAR', 'COTIZADO']);
 const limite = 20;
 const fecha = valor => valor ? new Intl.DateTimeFormat('es-CO', { timeZone: 'America/Bogota', dateStyle: 'short' }).format(new Date(valor)) : '—';
 const boton = 'rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm disabled:opacity-50';
@@ -55,7 +56,7 @@ export default function ConsultaLeadsView({ onSeleccionar }) {
               <tbody className="divide-y divide-gray-100">
                 {filas.slice(0, limite).map(l => <tr key={l.IdLead} className="bg-white hover:bg-gray-50">
                   <td className="px-3 py-3">#{l.IdLead}</td><td className="whitespace-nowrap px-3 py-3">{fecha(l.FechaCreacion)}</td><td className="px-3 py-3 font-medium">{l.RazonSocial}</td><td className="px-3 py-3">{l.NombreOrigen}</td><td className="px-3 py-3">{l.NombreLineaNegocio}</td><td className="px-3 py-3">{l.NombreResponsable}</td><td className="px-3 py-3"><span className="inline-block rounded-full bg-gray-100 px-2 py-1 text-xs">{l.NombreEstado}</span></td><td className="px-3 py-3 font-semibold text-emerald-700">{l.DiasGestion}</td>
-                  {onSeleccionar && <td className="px-3 py-3"><button type="button" className="font-medium text-emerald-700" onClick={() => onSeleccionar(l.IdLead)}>{puedeGestionar ? 'Gestionar' : 'Ver'}</button></td>}
+                  {onSeleccionar && <td className="px-3 py-3"><button type="button" className="font-medium text-emerald-700" onClick={() => onSeleccionar(l.IdLead)}>{puedeGestionar && estadosGestionables.has(l.CodigoEstado) ? 'Gestionar' : 'Ver'}</button></td>}
                 </tr>)}
                 {!filas.length && <tr><td colSpan={onSeleccionar ? 9 : 8} className="p-8 text-center text-gray-500">No se encontraron Leads.</td></tr>}
               </tbody>
@@ -75,7 +76,7 @@ export default function ConsultaLeadsView({ onSeleccionar }) {
                     <div key={nombre}><dt className="text-xs text-gray-500">{nombre}</dt><dd className="font-medium text-gray-800">{valor || '—'}</dd></div>
                   ))}
                 </dl>
-                {onSeleccionar && <button type="button" className="w-full rounded-lg bg-emerald-700 px-4 py-3 text-sm font-medium text-white" onClick={() => onSeleccionar(l.IdLead)}>{puedeGestionar ? 'Gestionar' : 'Ver'}</button>}
+                {onSeleccionar && <button type="button" className="w-full rounded-lg bg-emerald-700 px-4 py-3 text-sm font-medium text-white" onClick={() => onSeleccionar(l.IdLead)}>{puedeGestionar && estadosGestionables.has(l.CodigoEstado) ? 'Gestionar' : 'Ver'}</button>}
               </article>
             ))}
             {!filas.length && <p className="p-6 text-center text-sm text-gray-500">No se encontraron Leads.</p>}

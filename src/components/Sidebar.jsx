@@ -26,7 +26,7 @@ const Sidebar = ({
 }) => {
   const { logout, user } = useAuth();
   const { puedeConsultar } = usePermisosContabilidad();
-  const { puedeAcceder: puedeAccederComercial } = usePermisosComercial();
+  const { puedeAcceder: puedeAccederComercial, puedeConsultar: puedeConsultarComercial } = usePermisosComercial();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -636,7 +636,10 @@ const Sidebar = ({
     ...(puedeAccederComercial ? [{
       label: "Comercial",
       icon: LayoutDashboard,
-      children: [{ to: "/comercial/leads", label: "Creación de Leads" }],
+      children: [
+        { to: "/comercial/leads", label: "Creación de Leads" },
+        ...(puedeConsultarComercial ? [{ to: "/comercial/indicadores", label: "Indicadores Comerciales" }] : []),
+      ],
     }] : []),
     ...(puedeConsultar ? [{
       label: "Contabilidad",
