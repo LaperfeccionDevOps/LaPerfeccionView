@@ -1024,6 +1024,7 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
                     <SelectItem value="YURLEIVIS CORREA">YURLEIVIS CORREA</SelectItem>
                     <SelectItem value="YENNY CUESTO">YENNY CUESTO</SelectItem>
                     <SelectItem value="NATALIA GUTIERREZ">NATALIA GUTIERREZ</SelectItem>
+                    <SelectItem value="YULY GUTIERREZ">YULY GUTIERREZ</SelectItem>
                   </SelectContent>
                   </Select>
                 </div>

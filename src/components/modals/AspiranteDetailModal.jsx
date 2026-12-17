@@ -2157,6 +2157,53 @@ console.log('campos completos:', campos);
     }
   };
 
+  const mostrarAlertaAsignacionPendiente = () => {
+    setAlertaContexto({
+      titulo: 'Asignación pendiente de guardar',
+      mensaje: 'No es posible avanzar a Contratación. Complete el cargo, cliente y salario y oprima Guardar en Asignación de cargo y cliente, incluso si los datos ya aparecen diligenciados desde la RQ. Luego intente nuevamente.',
+      exito: false,
+      tab: 'entrevista',
+      asignacion: true,
+    });
+  };
+
+  // No basta con que los valores estén visibles: pueden provenir de una RQ
+  // o del ciclo laboral sin haber sido guardados en AsignacionCargoCliente.
+  const verificarAsignacionGuardadaParaAvance = async () => {
+    try {
+      const id = formData.idRegistroPersonal ?? formData.IdRegistroPersonal;
+      const respuesta = await axios.get(
+        `${API_BASE}/aspirantes/${id}/asignacion-guardada`,
+        { headers: authHeaders }
+      );
+      const guardada = respuesta?.data?.data;
+      const formulario = formData?.asignacionCargo || {};
+      const campos = ['IdCargo', 'IdCliente', 'Salario'];
+      if (!respuesta?.data?.success || !guardada ||
+          !campos.every(campo => Number(guardada[campo]) > 0 &&
+            Number(guardada[campo]) === Number(formulario[campo]))) {
+        mostrarAlertaAsignacionPendiente();
+        return false;
+      }
+      return true;
+    } catch (error) {
+      const detalle = error?.response?.data?.detail;
+      if (Number(error?.response?.status) === 400 &&
+          typeof detalle === 'string' && /asignación pendiente de guardar|cargo, cliente y salario/i.test(detalle)) {
+        mostrarAlertaAsignacionPendiente();
+      } else {
+        setAlertaContexto({
+          titulo: 'No fue posible verificar la asignación',
+          mensaje: 'No se pudo comprobar la asignación guardada. Intente nuevamente; el estado no ha cambiado.',
+          exito: false,
+          tab: 'entrevista',
+          asignacion: true,
+        });
+      }
+      return false;
+    }
+  };
+
   // Muestra las validaciones de negocio devueltas por el API, tanto si
   // el servicio retorna un Response HTTP como si lanza un error.
   const mostrarErrorActualizacionEstado = (detalle, estadoInt, statusHttp) => {
@@ -2172,7 +2219,7 @@ console.log('campos completos:', campos);
       return true;
     }
     if (estadoInt === 24 && /cargo, cliente y salario/i.test(mensaje)) {
-      window.alert('No es posible avanzar a contratación.\n\nComplete el cargo, cliente y salario y oprima el botón Guardar en Asignación de Cargo y Cliente, incluso si los datos ya aparecen diligenciados desde la RQ. Luego intente nuevamente.');
+      mostrarAlertaAsignacionPendiente();
       return true;
     }
     if (mensaje.includes('documentos obligatorios de Seguridad')) {
@@ -2257,13 +2304,12 @@ console.log('campos completos:', campos);
       Number(formData.asignacionCargo.Salario) > 0;
 
     if (estadoInt === 24) {
-      if (!validarDatosPersonalesEntrevista() || !validarContextoFamiliarGuardado() || !validarContextoAcademicoGuardado() || !validarContextoLaboralGuardado()) return;
       if (!tieneCargoCompleto || !tieneClienteCompleto || !tieneSalarioCompleto) {
-        window.alert(
-          'No es posible avanzar a contratación\n\nComplete el cargo, cliente y salario y oprima el botón Guardar en Asignación de Cargo y Cliente. Luego intente avanzar nuevamente.'
-        );
+        mostrarAlertaAsignacionPendiente();
         return;
       }
+      if (!(await verificarAsignacionGuardadaParaAvance())) return;
+      if (!validarDatosPersonalesEntrevista() || !validarContextoFamiliarGuardado() || !validarContextoAcademicoGuardado() || !validarContextoLaboralGuardado()) return;
     }
 
     if (estadoInt === 24) {
@@ -5960,7 +6006,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                     <TabsContent value="entrevista" className="mt-0 space-y-6">
                            {/* ✅✅✅ NUEVO BLOQUE: Asignación cargo y cliente (JUSTO AQUÍ, debajo del historial) */}
                            <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">Para realizar la entrevista, primero debe asignar y guardar el cargo del aspirante.</div>
-                           <summary className="cursor-pointer select-none list-none px-4 py-3 flex items-center justify-between">
+                           <summary id="seleccion-asignacion-cargo-cliente" className="cursor-pointer select-none list-none px-4 py-3 flex items-center justify-between">
                               <span className="font-semibold text-gray-800">
                                  Asignación cargo y cliente
                               </span>
@@ -6421,11 +6467,16 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
     <Dialog open={Boolean(alertaContexto)} onOpenChange={(open) => { if (!open) setAlertaContexto(null); }}>
       <DialogContent className="max-w-md rounded-2xl border-2 p-7 shadow-2xl" style={{ backgroundColor: '#ffffff', color: '#111827', zIndex: 10000, borderColor: alertaContexto?.exito ? '#059669' : '#fecaca' }}>
         <DialogHeader>
+          {alertaContexto?.asignacion && (
+            <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-amber-100">
+              <AlertCircle className="h-8 w-8 text-amber-700" />
+            </div>
+          )}
           <DialogTitle className={alertaContexto?.exito ? 'text-xl font-bold text-emerald-700' : 'text-xl font-bold text-red-700'}>{alertaContexto?.titulo}</DialogTitle>
           <DialogDescription className="pt-3 text-base text-slate-800">{alertaContexto?.mensaje}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button type="button" className="bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => { if (!alertaContexto?.exito) { setActiveTab(alertaContexto?.tab || 'familiar'); if (alertaContexto?.campo) setCampoPersonalPendiente(alertaContexto.campo); } setAlertaContexto(null); }}>{alertaContexto?.exito ? 'Aceptar' : alertaContexto?.tab === 'personal' ? 'Ir a Datos Personales' : alertaContexto?.tab === 'formacion' ? 'Ir a Formación y Educación' : alertaContexto?.tab === 'referencias' ? 'Ir a Referencias' : alertaContexto?.tab === 'entrevista' ? 'Ir a Entrevista' : 'Ir a Núcleo Familiar'}</Button>
+          <Button type="button" className="bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => { if (!alertaContexto?.exito) { setActiveTab(alertaContexto?.tab || 'familiar'); if (alertaContexto?.campo) setCampoPersonalPendiente(alertaContexto.campo); if (alertaContexto?.asignacion) requestAnimationFrame(() => document.getElementById('seleccion-asignacion-cargo-cliente')?.scrollIntoView({ block: 'start', behavior: 'smooth' })); } setAlertaContexto(null); }}>{alertaContexto?.exito ? 'Aceptar' : alertaContexto?.asignacion ? 'Ir a asignación de cargo y cliente' : alertaContexto?.tab === 'personal' ? 'Ir a Datos Personales' : alertaContexto?.tab === 'formacion' ? 'Ir a Formación y Educación' : alertaContexto?.tab === 'referencias' ? 'Ir a Referencias' : alertaContexto?.tab === 'entrevista' ? 'Ir a Entrevista' : 'Ir a Núcleo Familiar'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

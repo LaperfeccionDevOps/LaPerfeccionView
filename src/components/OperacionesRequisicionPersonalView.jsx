@@ -142,6 +142,38 @@ const normalizarTextoBusqueda = (valor = "") =>
     .toLowerCase()
     .trim();
 
+const obtenerIdCargoRQ = (cargo) =>
+  String(obtenerValor(cargo, ["IdCargo", "idCargo", "IDCARGO", "id", "value"]));
+
+const obtenerIdPerfilRQ = (perfil) =>
+  String(obtenerValor(perfil, ["IdPerfilRQ", "idPerfilRQ", "IDPERFILRQ", "id", "value"]));
+
+const perfilCorrespondeCargo = (perfil, idCargo) =>
+  Boolean(String(idCargo || "").trim()) &&
+  Array.isArray(perfil?.IdsCargo) &&
+  perfil.IdsCargo.some((id) => String(id) === String(idCargo));
+
+const obtenerOpcionesCargoPerfil = (catalogos, idCargo, idPerfilRQ) => {
+  const perfilSeleccionado = idPerfilRQ
+    ? catalogos.perfiles.find((perfil) => obtenerIdPerfilRQ(perfil) === String(idPerfilRQ)) || null
+    : null;
+
+  // Cualquiera de los dos campos puede ser el punto de partida.
+  // Las coincidencias se calculan por las relaciones activas del catálogo,
+  // no por similitud de nombres ni por el texto digitado.
+  return {
+    perfilSeleccionado,
+    perfilesDisponibles: idCargo
+      ? catalogos.perfiles.filter((perfil) => perfilCorrespondeCargo(perfil, idCargo))
+      : catalogos.perfiles,
+    cargosDisponibles: idPerfilRQ
+      ? catalogos.cargos.filter((cargo) =>
+          perfilCorrespondeCargo(perfilSeleccionado, obtenerIdCargoRQ(cargo))
+        )
+      : catalogos.cargos,
+  };
+};
+
 const CampoAutocompletar = ({
   id,
   label,
@@ -406,6 +438,7 @@ const OperacionesRequisicionPersonalView = () => {
   const [mensaje, setMensaje] = useState("");
   const [tipoMensaje, setTipoMensaje] = useState("info");
   const [modalExito, setModalExito] = useState(null);
+  const [reinicioCargoPerfil, setReinicioCargoPerfil] = useState(0);
 
   const construirHeaders = () => {
     const token = obtenerTokenAutenticacion();
@@ -542,16 +575,20 @@ const OperacionesRequisicionPersonalView = () => {
     );
   }, [catalogos.ciudades]);
 
-  const perfilSeleccionado = useMemo(
-    () =>
-      catalogos.perfiles.find(
-        (perfil) =>
-          String(
-            obtenerValor(perfil, ["IdPerfilRQ", "idPerfilRQ", "IDPERFILRQ", "id", "value"])
-          ) === String(formulario.idPerfilRQ)
-      ) || null,
-    [catalogos.perfiles, formulario.idPerfilRQ]
+  const { perfilSeleccionado, perfilesDisponibles, cargosDisponibles } = useMemo(
+    () => obtenerOpcionesCargoPerfil(catalogos, formulario.idCargo, formulario.idPerfilRQ),
+    [catalogos, formulario.idCargo, formulario.idPerfilRQ]
   );
+
+  const limpiarCargoPerfil = () => {
+    // Reiniciar solamente estos filtros, sin perder los demás datos de la RQ.
+    const valoresVacios = { idCargo: "", idPerfilRQ: "" };
+    formularioRef.current = { ...formularioRef.current, ...valoresVacios };
+    setFormulario((actual) => ({ ...actual, ...valoresVacios }));
+    setReinicioCargoPerfil((actual) => actual + 1);
+    setMensaje("");
+    setTipoMensaje("info");
+  };
 
   const validarFormulario = (datos = formularioRef.current) => {
     const clienteValido = catalogos.clientes.some(
@@ -590,6 +627,7 @@ const OperacionesRequisicionPersonalView = () => {
 
     const perfilValido = catalogos.perfiles.some(
       (perfil) =>
+        perfilCorrespondeCargo(perfil, datos.idCargo) &&
         String(
           obtenerValor(perfil, [
             "IdPerfilRQ",
@@ -602,7 +640,7 @@ const OperacionesRequisicionPersonalView = () => {
     );
 
     if (!String(datos.idPerfilRQ || "").trim() || !perfilValido) {
-      return "Debes seleccionar el perfil de la lista.";
+      return "Debes seleccionar un perfil habilitado para el cargo solicitado.";
     }
 
     if (!String(datos.cargoAprobadoPlanta || "").trim()) {
@@ -752,17 +790,16 @@ const OperacionesRequisicionPersonalView = () => {
         );
       }
 
-      const idRQ =
-        data?.data?.IdRQOperaciones ||
-        data?.IdRQOperaciones ||
-        "";
+      const consecutivo = data?.data?.ConsecutivoRQ ?? data?.ConsecutivoRQ;
+      const codigoRQ = String(data?.data?.CodigoRQ || data?.CodigoRQ || "").trim() ||
+        (consecutivo != null ? `RQ-GTH-${consecutivo}` : "");
 
       // El éxito se muestra en un modal grande y centrado.
       // Las advertencias y errores continúan usando la franja informativa superior.
       setMensaje("");
       setTipoMensaje("info");
       setModalExito({
-        idRQ: idRQ || "",
+        codigoRQ,
         mensaje:
           data?.message ||
           "La requisición de personal fue enviada correctamente a Selección.",
@@ -775,6 +812,7 @@ const OperacionesRequisicionPersonalView = () => {
       setFormulario({
         ...FORMULARIO_INICIAL,
       });
+      setReinicioCargoPerfil((actual) => actual + 1);
 
       window.scrollTo({
         top: 0,
@@ -804,6 +842,7 @@ const OperacionesRequisicionPersonalView = () => {
     setFormulario({
       ...FORMULARIO_INICIAL,
     });
+    setReinicioCargoPerfil((actual) => actual + 1);
     setMensaje("");
     setTipoMensaje("info");
   };
@@ -890,6 +929,19 @@ const OperacionesRequisicionPersonalView = () => {
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 md:col-span-2">
+                      <p className="text-xs text-gray-600">
+                        Puedes elegir primero el cargo o el perfil. Las opciones del otro campo se filtran automáticamente.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={limpiarCargoPerfil}
+                        disabled={enviando}
+                        className="text-xs font-medium text-emerald-700 underline hover:text-emerald-800 disabled:opacity-50"
+                      >
+                        Limpiar cargo y perfil
+                      </button>
+                    </div>
                     <CampoAutocompletar
                       id="rq-cliente"
                       label="Cliente"
@@ -914,16 +966,15 @@ const OperacionesRequisicionPersonalView = () => {
                     />
 
                     <CampoAutocompletar
+                      key={`rq-cargo-${reinicioCargoPerfil}`}
                       id="rq-cargo"
                       label="Cargo solicitado"
                       value={formulario.idCargo}
                       onChange={(valor) => {
                         actualizarCampo("idCargo", String(valor || ""));
                       }}
-                      opciones={catalogos.cargos}
-                      obtenerId={(cargo) =>
-                        obtenerValor(cargo, ["IdCargo", "idCargo", "IDCARGO", "id", "value"])
-                      }
+                      opciones={cargosDisponibles}
+                      obtenerId={obtenerIdCargoRQ}
                       obtenerTexto={(cargo) =>
                         obtenerValor(cargo, [
                           "NombreCargo",
@@ -932,21 +983,27 @@ const OperacionesRequisicionPersonalView = () => {
                           "nombre",
                         ])
                       }
-                      placeholder="Escribe el nombre del cargo..."
+                      placeholder={
+                        formulario.idPerfilRQ
+                          ? cargosDisponibles.length
+                            ? "Busca un cargo asociado al perfil..."
+                            : "Sin cargos asociados al perfil"
+                          : "Escribe el nombre del cargo..."
+                      }
                       required
                     />
 
                     <CampoAutocompletar
+                      key={`rq-perfil-${reinicioCargoPerfil}`}
                       id="rq-perfil"
                       label="Perfil"
                       value={formulario.idPerfilRQ}
                       onChange={(valor) => {
                         actualizarCampo("idPerfilRQ", String(valor || ""));
                       }}
-                      opciones={catalogos.perfiles}
-                      obtenerId={(perfil) =>
-                        obtenerValor(perfil, ["IdPerfilRQ", "idPerfilRQ", "IDPERFILRQ", "id", "value"])
-                      }
+                      opciones={perfilesDisponibles}
+                      disabled={loadingCatalogos}
+                      obtenerId={obtenerIdPerfilRQ}
                       obtenerTexto={(perfil) => {
                         const codigo = obtenerValor(perfil, [
                           "CodigoPerfil",
@@ -1009,7 +1066,13 @@ const OperacionesRequisicionPersonalView = () => {
                           .filter(Boolean)
                           .join(" ")
                       }
-                      placeholder="Escribe código o descripción del perfil..."
+                      placeholder={
+                        formulario.idCargo
+                          ? perfilesDisponibles.length
+                            ? "Busca un perfil asociado al cargo..."
+                            : "Sin perfiles habilitados"
+                          : "Escribe código o descripción del perfil..."
+                      }
                       required
                     />
 
@@ -1393,11 +1456,9 @@ const OperacionesRequisicionPersonalView = () => {
                 ¡Requisición enviada!
               </h2>
 
-              {modalExito.idRQ && (
-                <div className="mx-auto mt-4 inline-flex items-center rounded-full border border-emerald-200 bg-emerald-100 px-4 py-2 text-base font-extrabold text-emerald-800">
-                  RQ #{modalExito.idRQ}
-                </div>
-              )}
+              <div className="mx-auto mt-4 inline-flex items-center rounded-full border border-emerald-200 bg-emerald-100 px-4 py-2 text-base font-extrabold text-emerald-800">
+                {modalExito.codigoRQ || "Radicado pendiente de confirmación"}
+              </div>
 
               <p className="mx-auto mt-5 max-w-md text-base leading-relaxed text-gray-600 sm:text-lg">
                 La requisición de personal fue enviada correctamente al área de

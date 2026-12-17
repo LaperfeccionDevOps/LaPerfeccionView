@@ -27,6 +27,16 @@ const API_URL = String(
     "http://localhost:8000/api"
 ).replace(/\/+$/, "");
 
+const mostrarRadicadoRQ = (rq) => {
+  if (!rq?.IdRQOperaciones) return "Sin registro";
+  if (rq.RequiereReemplazo === false || String(rq.RequiereReemplazo).toLowerCase() === "false") {
+    return "No requiere reemplazo";
+  }
+  if (rq.CodigoRQ) return rq.CodigoRQ;
+  if (rq.ConsecutivoRQ != null) return `RQ-GTH-${rq.ConsecutivoRQ}`;
+  return rq.EnviadoSeleccion ? `RQ #${rq.IdRQOperaciones}` : "Pendiente de radicación";
+};
+
 const MOTIVOS_RETIRO = [
   { id: 1, nombre: "RETIRO VOLUNTARIO" },
   {
@@ -1120,6 +1130,9 @@ const OperacionesRetirosView = () => {
 
   const [retiroGuardado, setRetiroGuardado] = useState(null);
   const [perfilesRQ, setPerfilesRQ] = useState([]);
+  const [contextoPerfilesRQ, setContextoPerfilesRQ] = useState(null);
+  const [errorPerfilesRQ, setErrorPerfilesRQ] = useState("");
+  const consultaPerfilesRQRef = useRef(0);
   const [motivosVacanteRQ, setMotivosVacanteRQ] = useState([]);
   const [loadingPerfilesRQ, setLoadingPerfilesRQ] = useState(false);
   const [guardandoRQ, setGuardandoRQ] = useState(false);
@@ -1948,7 +1961,11 @@ const OperacionesRetirosView = () => {
     setTipoMensajeGestion("info");
     setRetiroGuardado(null);
     setRqGuardado(null);
+    consultaPerfilesRQRef.current += 1;
     setPerfilesRQ([]);
+    setContextoPerfilesRQ(null);
+    setErrorPerfilesRQ("");
+    setLoadingPerfilesRQ(false);
     setFormularioRQ({
       ...RQ_INICIAL,
     });
@@ -3005,49 +3022,60 @@ const OperacionesRetirosView = () => {
     setRqGuardado(null);
   };
 
-  const consultarPerfilesRQ = async () => {
-    if (perfilesRQ.length > 0) {
-      return perfilesRQ;
-    }
+  const consultarPerfilesRQ = async (idRetiroLaboral) => {
+    if (!idRetiroLaboral) return [];
+    const numeroConsulta = ++consultaPerfilesRQRef.current;
+    setLoadingPerfilesRQ(true);
+    setPerfilesRQ([]);
+    setContextoPerfilesRQ(null);
+    setErrorPerfilesRQ("");
 
     try {
-      setLoadingPerfilesRQ(true);
-
       const response = await fetch(
-        `${API_URL}/operaciones/retiros/rq/perfiles`,
-        {
-          method: "GET",
-          headers: construirHeaders(),
-        }
+        `${API_URL}/operaciones/retiros/rq/perfiles?id_retiro_laboral=${encodeURIComponent(idRetiroLaboral)}`,
+        { method: "GET", headers: construirHeaders(), cache: "no-store" }
       );
-
       const data = await response.json().catch(() => null);
-
       if (!response.ok) {
         throw new Error(
           data?.detail ||
             `No fue posible consultar los perfiles RQ. Código HTTP: ${response.status}.`
         );
       }
+      if (!Array.isArray(data?.data) || !Object.prototype.hasOwnProperty.call(data, "IdCargo")) {
+        throw new Error("El catálogo no contiene el cargo del retiro. Verifica que el backend esté actualizado.");
+      }
 
-      const lista = Array.isArray(data?.data) ? data.data : [];
-      setPerfilesRQ(lista);
-      const catalogosResponse = await fetch(`${API_URL}/operaciones/retiros/rq/personal-nuevo/catalogos`, {
-        method: "GET", headers: construirHeaders(),
-      });
+      const catalogosResponse = await fetch(
+        `${API_URL}/operaciones/retiros/rq/personal-nuevo/catalogos`,
+        { method: "GET", headers: construirHeaders() }
+      );
       const catalogosData = await catalogosResponse.json().catch(() => null);
-      if (!catalogosResponse.ok) throw new Error(catalogosData?.detail || "No fue posible consultar motivos de vacante.");
+      if (!catalogosResponse.ok) {
+        throw new Error(catalogosData?.detail || "No fue posible consultar motivos de vacante.");
+      }
+      // Evita reutilizar el catálogo de otro trabajador/retiro.
+      if (numeroConsulta !== consultaPerfilesRQRef.current) return [];
+      const lista = data.data;
+      setPerfilesRQ(lista);
+      setContextoPerfilesRQ({
+        IdRetiroLaboral: String(idRetiroLaboral),
+        IdCargo: data.IdCargo,
+        NombreCargo: data.NombreCargo,
+      });
       setMotivosVacanteRQ(catalogosData?.data?.MotivosVacante || []);
       return lista;
     } catch (error) {
-      setMensajeGestion(
-        error?.message ||
-          "No fue posible cargar el catálogo de perfiles RQ."
-      );
-      setTipoMensajeGestion("error");
+      if (numeroConsulta === consultaPerfilesRQRef.current) {
+        setPerfilesRQ([]);
+        setContextoPerfilesRQ(null);
+        setErrorPerfilesRQ(error?.message || "No fue posible cargar el catálogo de perfiles RQ.");
+        setMensajeGestion(error?.message || "No fue posible cargar el catálogo de perfiles RQ.");
+        setTipoMensajeGestion("error");
+      }
       return [];
     } finally {
-      setLoadingPerfilesRQ(false);
+      if (numeroConsulta === consultaPerfilesRQRef.current) setLoadingPerfilesRQ(false);
     }
   };
 
@@ -3152,13 +3180,12 @@ const OperacionesRetirosView = () => {
       const [
         listaClientes,
         configuracionElementos,
-        perfiles,
       ] = await Promise.all([
         consultarClientes(),
         consultarElementosPazSalvoTrabajador(
           trabajadorBackend.IdRegistroPersonal
         ),
-        consultarPerfilesRQ(),
+        consultarPerfilesRQ(retiro.IdRetiroLaboral),
       ]);
 
       setClientes(listaClientes);
@@ -3375,10 +3402,6 @@ const OperacionesRetirosView = () => {
         });
       }
 
-      setPerfilesRQ(
-        Array.isArray(perfiles) ? perfiles : []
-      );
-
       setMensaje(
         `Proceso #${retiro.IdRetiroLaboral} cargado para continuar.`
       );
@@ -3446,10 +3469,10 @@ const OperacionesRetirosView = () => {
   }, [retiroGuardado?.IdPazYSalvo]);
 
   useEffect(() => {
-    if (retiroGuardado?.IdRetiroLaboral) {
-      consultarPerfilesRQ();
+    if (retiroGuardado?.IdRetiroLaboral && !retiroGuardado?.ModoContinuacion) {
+      consultarPerfilesRQ(retiroGuardado.IdRetiroLaboral);
     }
-  }, [retiroGuardado?.IdRetiroLaboral]);
+  }, [retiroGuardado?.IdRetiroLaboral, retiroGuardado?.ModoContinuacion]);
 
   const validarRQ = () => {
     const faltantes = [];
@@ -3459,7 +3482,16 @@ const OperacionesRetirosView = () => {
     }
 
     if (formularioRQ.requiereReemplazo === "SI") {
-      if (!formularioRQ.idPerfilRQ) faltantes.push("Perfil");
+      const perfilPermitido =
+        !loadingPerfilesRQ &&
+        contextoPerfilesRQ?.IdRetiroLaboral === String(retiroGuardado?.IdRetiroLaboral || "") &&
+        contextoPerfilesRQ?.IdCargo != null &&
+        perfilesRQ.some((perfil) =>
+          String(perfil.IdPerfilRQ) === String(formularioRQ.idPerfilRQ)
+        );
+      if (!formularioRQ.idPerfilRQ || !perfilPermitido) {
+        faltantes.push("Perfil habilitado para el cargo");
+      }
       if (!formularioRQ.idMotivoVacanteRQ) faltantes.push("Motivo de vacante");
       if (!formularioRQ.cargoAprobadoPlanta) faltantes.push("¿Cargo aprobado en planta?");
       if (!formularioRQ.ciudad.trim()) faltantes.push("Ciudad");
@@ -3944,7 +3976,7 @@ const OperacionesRetirosView = () => {
           <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
             <h2 id="titulo-retiro-pendiente" className="text-xl font-bold text-gray-900">{confirmarCancelacion ? "Cancelar proceso de retiro" : "El trabajador tiene un retiro en proceso"}</h2>
             <p className="mt-3 font-semibold">{procesoPendiente.NombreCompleto}</p>
-            <p className="mt-1 text-sm text-gray-600">Retiro: {procesoPendiente.IdRetiroLaboral} · RQ #{procesoPendiente.IdRQOperaciones || "Sin registro"} · Paz y salvo: {procesoPendiente.EstadoPazYSalvo || "Sin registro"} · RQ: {procesoPendiente.EstadoRQ || "Sin registro"}</p>
+            <p className="mt-1 text-sm text-gray-600">Retiro: {procesoPendiente.IdRetiroLaboral} · RQ: {mostrarRadicadoRQ(procesoPendiente)} · Paz y salvo: {procesoPendiente.EstadoPazYSalvo || "Sin registro"} · Estado RQ: {procesoPendiente.EstadoRQ || "Sin registro"}</p>
             <p className="mt-2 text-sm text-gray-600">Estado: {procesoPendiente.SoloConsulta ? "Enviado a RRLL · Solo consulta" : "Pendiente en Operaciones"}</p>
             <p className="mt-1 text-sm text-gray-600">Creación: {formatearFechaHoraColombia(procesoPendiente.FechaCreacion) || "Sin fecha"}</p>
             {procesoPendiente.PuedeCancelar !== true && <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">La cancelación no está habilitada para este usuario o estado del proceso.</p>}
@@ -4716,13 +4748,15 @@ const OperacionesRetirosView = () => {
                                     event.target.value
                                   )
                                 }
-                                disabled={loadingPerfilesRQ}
+                                disabled={loadingPerfilesRQ || perfilesRQ.length === 0}
                                 className="min-h-12 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm text-gray-900 shadow-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
                               >
                                 <option value="">
                                   {loadingPerfilesRQ
                                     ? "Cargando perfiles..."
-                                    : "Selecciona un perfil"}
+                                    : perfilesRQ.length === 0
+                                      ? "Sin perfiles habilitados"
+                                      : "Selecciona un perfil"}
                                 </option>
                                 {perfilesRQ.map((perfil) => (
                                   <option
@@ -4731,10 +4765,35 @@ const OperacionesRetirosView = () => {
                                   >
                                     {perfil.CodigoPerfil} -{" "}
                                     {perfil.DescripcionPerfil}
+                                    {perfil.PerfilHistorico ? " (perfil histórico registrado)" : ""}
                                   </option>
                                 ))}
                               </select>
 
+                              {contextoPerfilesRQ?.NombreCargo && (
+                                <p className="mt-2 text-xs text-slate-600">
+                                  Cargo del reemplazo: {contextoPerfilesRQ.NombreCargo}
+                                </p>
+                              )}
+                              {!loadingPerfilesRQ && errorPerfilesRQ && (
+                                <p role="alert" className="mt-2 text-xs text-red-700">
+                                  {errorPerfilesRQ}{" "}
+                                  <button type="button" className="underline"
+                                    onClick={() => consultarPerfilesRQ(retiroGuardado?.IdRetiroLaboral)}>
+                                    Reintentar
+                                  </button>
+                                </p>
+                              )}
+                              {!loadingPerfilesRQ && !errorPerfilesRQ && contextoPerfilesRQ && perfilesRQ.length === 0 && (
+                                <p role="alert" className="mt-2 text-xs text-amber-800">
+                                  El cargo del trabajador no tiene perfiles activos habilitados. Solicita la configuración del catálogo.
+                                </p>
+                              )}
+                              {perfilRQSeleccionado?.PerfilHistorico && (
+                                <p className="mt-2 text-xs text-amber-800">
+                                  Se conserva el perfil histórico de la RQ. Si lo cambias, selecciona un perfil habilitado para el cargo.
+                                </p>
+                              )}
                               {perfilRQSeleccionado && (
                                 <div className="mt-3 rounded-xl border border-emerald-200 bg-white p-3 text-sm text-gray-700">
                                   <div><strong>Código:</strong> {perfilRQSeleccionado.CodigoPerfil || "—"}</div>
@@ -4871,6 +4930,11 @@ const OperacionesRetirosView = () => {
                                     ? "RQ guardado - listo para envío"
                                     : "RQ guardado - pendiente en Operaciones"}
                               </h4>
+                              {formularioRQ.requiereReemplazo === "SI" && (
+                                <p className="mt-1 text-sm font-medium">
+                                  Radicado: {mostrarRadicadoRQ(rqGuardado)}
+                                </p>
+                              )}
 
                               <p className="mt-2 text-sm font-semibold leading-relaxed sm:text-base">
                                 {formularioRQ.requiereReemplazo === "NO"
@@ -5039,6 +5103,12 @@ const OperacionesRetirosView = () => {
                     <h3 className="mt-4 text-xl font-bold">
                       PROCESO ENVIADO A RELACIONES LABORALES
                     </h3>
+                    {(rqGuardado?.RequiereReemplazo === true ||
+                      String(rqGuardado?.RequiereReemplazo).toLowerCase() === "true") && (
+                      <p className="mt-2 font-semibold">
+                        Radicado: {mostrarRadicadoRQ(rqGuardado)}
+                      </p>
+                    )}
 
                     <p className="mx-auto mt-3 max-w-3xl text-sm leading-relaxed text-emerald-900">
                       {rqGuardado?.RequiereReemplazo === true ||

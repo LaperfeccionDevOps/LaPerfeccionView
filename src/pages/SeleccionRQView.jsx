@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { AlertCircle, Loader2 } from "lucide-react";
 
 const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
@@ -126,7 +127,7 @@ const mensajeDisponibilidadRQ = (motivo, esSugerencia) => {
       return "Escribe al menos dos caracteres para buscar.";
     default:
       return esSugerencia
-        ? "No hay candidatos disponibles con un perfil técnico compatible. Puedes buscar manualmente."
+        ? "No hay candidatos disponibles asignados al perfil solicitado. Puedes buscar manualmente por nombre o documento."
         : "No se encontraron candidatos disponibles con esa búsqueda.";
   }
 };
@@ -149,6 +150,7 @@ const SeleccionRQView = () => {
   const [revisionCandidatos, setRevisionCandidatos] = useState(0);
   const [modalCandidatoVinculado, setModalCandidatoVinculado] = useState(null);
   const [confirmacionAvance, setConfirmacionAvance] = useState(null);
+  const [alertaAvance, setAlertaAvance] = useState(null);
   const [descargandoExcel, setDescargandoExcel] = useState(false);
   const [fechaInicioContratados, setFechaInicioContratados] = useState("");
   const [fechaFinContratados, setFechaFinContratados] = useState("");
@@ -291,7 +293,7 @@ const SeleccionRQView = () => {
     );
   };
 
-  const ejecutarAccion = async (idRq, accion, mensajeExito) => {
+  const ejecutarAccion = async (idRq, accion, mensajeExito, alFallar) => {
     if (rqs.some((rq) => String(rq.IdRQOperaciones) === String(idRq) && esCancelada(rq))) {
       setError("La RQ está cancelada y solo permite consulta.");
       return false;
@@ -318,7 +320,9 @@ const SeleccionRQView = () => {
       return true;
     } catch (err) {
       console.error("Error gestionando RQ de Selección:", err);
-      setError(err?.message || "No fue posible completar la operación.");
+      const detalle = err?.message || "No fue posible completar la operación.";
+      if (typeof alFallar === "function") alFallar(detalle);
+      else setError(detalle);
       return false;
     } finally {
       setGuardando(null);
@@ -453,7 +457,11 @@ const SeleccionRQView = () => {
             },
           }
         ),
-      "Candidato enviado a Contratación (estado 24) correctamente."
+      "Candidato enviado a Contratación (estado 24) correctamente.",
+      (detalle) => {
+        setConfirmacionAvance(null);
+        setAlertaAvance(detalle);
+      }
     );
     if (ok) setConfirmacionAvance(null);
   };
@@ -773,7 +781,12 @@ const SeleccionRQView = () => {
               onClick={cargarDatos}
               disabled={cargando}
             >
-              {cargando ? "Actualizando..." : "Actualizar"}
+              {cargando ? (
+                <>
+                  <Loader2 aria-hidden="true" className="mr-2 h-4 w-4 motion-safe:animate-spin" />
+                  Actualizando...
+                </>
+              ) : "Actualizar"}
             </Button>
           </div>
         </section>
@@ -869,7 +882,7 @@ const SeleccionRQView = () => {
                         : "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
                     }`}
                   >
-                    {estado.label} ({resumen[estado.id] || 0})
+                    {estado.label} ({cargando ? "…" : resumen[estado.id] || 0})
                   </button>
                 ))}
               </div>
@@ -877,7 +890,7 @@ const SeleccionRQView = () => {
               <Button
                 type="button"
                 onClick={descargarExcel}
-                disabled={descargandoExcel}
+                disabled={cargando || descargandoExcel}
                 className="w-full bg-emerald-700 text-white hover:bg-emerald-800 sm:w-auto"
               >
                 {descargandoExcel ? "Generando Excel..." : "Descargar Excel"}
@@ -910,8 +923,19 @@ const SeleccionRQView = () => {
         )}
 
         {cargando ? (
-          <section className="rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm">
-            <p className="text-sm text-slate-600">Consultando requisiciones...</p>
+          <section
+            role="status"
+            aria-live="polite"
+            aria-busy="true"
+            className="flex min-h-52 flex-col items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm"
+          >
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50">
+              <Loader2 aria-hidden="true" className="h-8 w-8 text-emerald-700 motion-safe:animate-spin" />
+            </div>
+            <p className="text-base font-semibold text-slate-800">Consultando requisiciones...</p>
+            <p className="text-sm text-slate-500">
+              Estamos cargando la información. Por favor, espera un momento.
+            </p>
           </section>
         ) : rqsFiltradas.length === 0 ? (
           <section className="rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm">
@@ -1268,7 +1292,10 @@ const SeleccionRQView = () => {
                                     {terminoConsulta.length === 1 ? (
                                       <p className="p-3 text-sm text-slate-500">Escribe al menos dos caracteres para buscar.</p>
                                     ) : !resultadoConsultaActual || resultadoConsultaActual.cargando ? (
-                                      <p className="p-3 text-sm text-slate-500">Consultando candidatos disponibles...</p>
+                                      <div role="status" className="flex items-center gap-2 p-3 text-sm text-slate-500">
+                                        <Loader2 aria-hidden="true" className="h-4 w-4 shrink-0 text-emerald-700 motion-safe:animate-spin" />
+                                        <span>Consultando candidatos disponibles...</span>
+                                      </div>
                                     ) : resultadoConsultaActual.error ? (
                                       <p className="p-3 text-sm text-red-700">{resultadoConsultaActual.error}</p>
                                     ) : resultadoConsultaActual.data.length === 0 ? (
@@ -1290,12 +1317,17 @@ const SeleccionRQView = () => {
                                             </p>
                                             {aspirante.PerfilCompatible && (
                                               <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
-                                                Perfil compatible
+                                                Perfil solicitado
                                               </span>
                                             )}
                                           </div>
                                           <p className="mt-0.5 text-xs text-slate-500">
                                             CC {obtenerDocumentoAspirante(aspirante)} · {obtenerEstadoAspirante(aspirante)}
+                                          </p>
+                                          <p className="mt-0.5 text-xs text-slate-500">
+                                            Perfil: {aspirante.CodigoPerfil
+                                              ? `${aspirante.CodigoPerfil} - ${textoSeguro(aspirante.DescripcionPerfil)}`
+                                              : "Sin perfil asignado"}
                                           </p>
                                         </button>
                                       ))
@@ -1427,7 +1459,7 @@ const SeleccionRQView = () => {
                             )}
 
                             <p className="mt-2 text-xs text-slate-500">
-                              La lista sugiere candidatos disponibles con perfil técnico compatible.
+                              La lista muestra candidatos disponibles asignados al perfil de esta RQ.
                               También puedes buscar manualmente por documento o nombre. Selecciona una persona para continuar con la vinculación.
                             </p>
 
@@ -1662,6 +1694,22 @@ const SeleccionRQView = () => {
                   {guardando === confirmacionAvance.idRq ? "Enviando..." : "Confirmar avance"}
                 </Button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {alertaAvance && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4">
+            <div role="alertdialog" aria-modal="true" aria-labelledby="titulo-alerta-avance" aria-describedby="detalle-alerta-avance" className="w-full max-w-md rounded-2xl border border-amber-200 bg-white p-6 shadow-2xl">
+              <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                <AlertCircle className="h-8 w-8" />
+              </div>
+              <h2 id="titulo-alerta-avance" className="text-xl font-bold text-slate-900">
+                {/asignación pendiente de guardar|cargo, cliente y salario/i.test(alertaAvance) ? "Asignación pendiente de guardar" : "No es posible avanzar a Contratación"}
+              </h2>
+              <p id="detalle-alerta-avance" className="mt-3 text-sm leading-6 text-slate-700">{alertaAvance}</p>
+              <p className="mt-3 text-sm text-slate-600">Abra el detalle del candidato en Selección y complete la información pendiente. El caso conserva su estado actual.</p>
+              <Button type="button" className="mt-5 w-full bg-emerald-700 text-white hover:bg-emerald-800" onClick={() => setAlertaAvance(null)}>Entendido</Button>
             </div>
           </div>
         )}
