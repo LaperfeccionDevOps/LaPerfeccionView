@@ -186,6 +186,7 @@ const CampoAutocompletar = ({
   placeholder = "Escribe para buscar...",
   required = false,
   disabled = false,
+  limiteOpciones = 30,
 }) => {
   const opcionSeleccionada =
     opciones.find(
@@ -213,25 +214,26 @@ const CampoAutocompletar = ({
   const coincidencias = useMemo(() => {
     // Al entrar al campo mostramos opciones. Si el usuario empieza a escribir,
     // filtramos por las similitudes del texto.
-    if (!usuarioEscribiendo || !termino) {
-      return opciones.slice(0, 30);
-    }
+    const resultados = !usuarioEscribiendo || !termino
+      ? opciones
+      : opciones.filter((opcion) => {
+          const textoBusqueda = obtenerTextoBusqueda
+            ? obtenerTextoBusqueda(opcion)
+            : obtenerTexto(opcion);
 
-    return opciones
-      .filter((opcion) => {
-        const textoBusqueda = obtenerTextoBusqueda
-          ? obtenerTextoBusqueda(opcion)
-          : obtenerTexto(opcion);
+          return normalizarTextoBusqueda(textoBusqueda).includes(termino);
+        });
 
-        return normalizarTextoBusqueda(textoBusqueda).includes(termino);
-      })
-      .slice(0, 30);
+    return limiteOpciones === null
+      ? resultados
+      : resultados.slice(0, limiteOpciones);
   }, [
     opciones,
     termino,
     usuarioEscribiendo,
     obtenerTexto,
     obtenerTextoBusqueda,
+    limiteOpciones,
   ]);
 
   const seleccionar = (opcion) => {
@@ -974,6 +976,7 @@ const OperacionesRequisicionPersonalView = () => {
                         actualizarCampo("idCargo", String(valor || ""));
                       }}
                       opciones={cargosDisponibles}
+                      limiteOpciones={null}
                       obtenerId={obtenerIdCargoRQ}
                       obtenerTexto={(cargo) =>
                         obtenerValor(cargo, [
