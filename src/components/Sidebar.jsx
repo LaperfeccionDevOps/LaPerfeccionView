@@ -728,6 +728,7 @@ const Sidebar = ({
                   ]
                 : []),
               ...(esSuperAdministrador ? [{ to: "/salidas-no-conformes/administracion", label: "Inhabilitar SNC" }] : []),
+              ...(esSuperAdministrador ? [{ to: "/salidas-no-conformes/reasignacion", label: "Reasignar SNC" }] : []),
             ],
           },
           {
@@ -749,6 +750,7 @@ const Sidebar = ({
                   ]
                 : []),
               ...(esSuperAdministrador ? [{ to: "/pqrf/administracion", label: "Inhabilitar PQRF" }] : []),
+              ...(esSuperAdministrador ? [{ to: "/pqrf/reasignacion", label: "Reasignar PQRF" }] : []),
             ],
           },
         ]

@@ -419,7 +419,7 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
     });
   };
 
-  const generarYAdjuntarPdfEntrevista = async (idRegistro, fechaUltimoGuardado = null, contextoAcademico = "", contextoLaboral = "") => {
+  const generarYAdjuntarPdfEntrevista = async (idRegistro, fechaUltimoGuardado, contextoAcademico, contextoLaboral, idVinculacionLaboral) => {
     const general = String(contextoLaboral || '').trim();
     const experienciasValidas = Array.isArray(aspirante?.experienciaLaboral)
       ? (general ? aspirante.experienciaLaboral : aspirante.experienciaLaboral.slice(0, 2)) : [];
@@ -521,10 +521,6 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
     };
 
 
-    const idVinculacionLaboralOriginal = getIdVinculacionLaboral();
-    const idVinculacionLaboral = Number.isInteger(Number(idVinculacionLaboralOriginal)) &&
-      Number(idVinculacionLaboralOriginal) > 0 ? Number(idVinculacionLaboralOriginal) : null;
-
     // En Selección puede existir RQ activa y empresa confirmada antes de contratar.
     // La API de generación de PDF deberá aceptar este contexto sin vínculo laboral.
     if (fechaUltimoGuardado) {
@@ -624,8 +620,16 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
       setErrorMsg('Debe guardar el concepto final de las referencias en Referencias.');
       return;
     }
-    const idVinculacionLaboral = getIdVinculacionLaboral();
-    if (idVinculacionLaboral !== null && (!Number.isSafeInteger(Number(idVinculacionLaboral)) || Number(idVinculacionLaboral) <= 0)) {
+    // Un aspirante nuevo puede completar la selección sin empresa ni ciclo laboral.
+    // Si existe un ciclo, se conserva su identificador; no se inventa uno.
+    const cicloOriginal = getIdVinculacionLaboral();
+    const sinCiclo = cicloOriginal == null ||
+      (typeof cicloOriginal === 'string' && cicloOriginal.trim() === '');
+    const idVinculacionLaboral = sinCiclo ? null : Number(cicloOriginal);
+    if (!sinCiclo && (
+      !['number', 'string'].includes(typeof cicloOriginal) ||
+      !Number.isSafeInteger(idVinculacionLaboral) || idVinculacionLaboral <= 0
+    )) {
       setErrorMsg('El identificador del ciclo laboral no es válido. Vuelva a abrir el candidato.');
       return;
     }
@@ -642,9 +646,7 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
 
     const payload = {
       IdRegistroPerso: Number(idRegistro),
-      ...(idVinculacionLaboral
-        ? { IdVinculacionLaboral: Number(idVinculacionLaboral) }
-        : {}),
+      IdVinculacionLaboral: idVinculacionLaboral,
       ObservacionesNucleoFamiliar: contextoFamiliar,
       Cargo: formData.cargo || null,
       HaTenidoAccide: formData.haTenidoAccidentes === 'Si',
@@ -692,16 +694,19 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
           });
           const resultado = await consulta.json();
           const guardada = resultado?.data;
-          if (!consulta.ok || (!guardada || String(guardada.IdVinculacionLaboral ?? null) !== String(idVinculacionLaboral ?? null)) ||
+          const cicloGuardado = guardada?.IdVinculacionLaboral === null
+            ? null : Number(guardada?.IdVinculacionLaboral);
+          if (!consulta.ok || !guardada || cicloGuardado !== idVinculacionLaboral ||
+              Number(guardada?.IdRegistroPersonal ?? guardada?.IdRegistroPerso) !== Number(idRegistro) ||
               String(guardada?.ContextoAcademicoSeleccion || '').trim() !== contextoAcademico ||
               String(guardada?.ContextoLaboralSeleccion || '').trim() !== contextoLaboral) {
-            throw new Error('El contexto académico o laboral guardado no coincide con la información actual. Vuelva a abrir el candidato antes de generar el PDF.');
+            throw new Error('El ciclo o el contexto académico o laboral guardado no coincide con la información actual. Vuelva a abrir el candidato antes de generar el PDF.');
           }
           if (guardada?.ConceptoFinalPruebaFisica !== formData.conceptoFinalPruebaFisica) {
             throw new Error("El concepto de prueba física guardado no coincide. Vuelva a abrir la entrevista.");
           }
           fechaRespuesta = guardada.FechaActualizacion || guardada.FechaCreacion || fechaRespuesta;
-          await generarYAdjuntarPdfEntrevista(idRegistro, fechaRespuesta, guardada.ContextoAcademicoSeleccion, guardada.ContextoLaboralSeleccion);
+          await generarYAdjuntarPdfEntrevista(idRegistro, fechaRespuesta, guardada.ContextoAcademicoSeleccion, guardada.ContextoLaboralSeleccion, idVinculacionLaboral);
         } catch (errorAdjunto) {
           console.error('Error generando o adjuntando PDF de entrevista:', errorAdjunto);
           errorPdfAdjunto =
@@ -723,9 +728,7 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
             IdEntrevista: data.IdEntrevista,
             ContextoAcademicoSeleccion: contextoAcademico,
             ContextoLaboralSeleccion: contextoLaboral,
-            ...(idVinculacionLaboral
-              ? { IdVinculacionLaboral: Number(idVinculacionLaboral) }
-              : {}),
+            IdVinculacionLaboral: idVinculacionLaboral,
             FechaCreacion: data?.FechaCreacion || data?.fechaCreacion || fechaRespuesta,
             FechaActualizacion: fechaRespuesta,
             ConceptoFinalSeleccion: formData.conceptoFinalPruebaSeleccion || '',
@@ -1020,6 +1023,7 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
                     <SelectItem value="YURLEIVIS CORREA">YURLEIVIS CORREA</SelectItem>
                     <SelectItem value="YENNY CUESTO">YENNY CUESTO</SelectItem>
                     <SelectItem value="NATALIA GUTIERREZ">NATALIA GUTIERREZ</SelectItem>
+                    <SelectItem value="YULY GUTIERREZ">YULY GUTIERREZ</SelectItem>
                   </SelectContent>
                   </Select>
                 </div>

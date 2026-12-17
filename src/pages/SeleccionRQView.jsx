@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { AlertCircle, Loader2 } from "lucide-react";
 
 const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
@@ -109,6 +110,28 @@ const mensajeErrorApi = async (response, fallback) => {
   return data?.detail || data?.message || fallback;
 };
 
+const ESTADOS_GESTIONABLES_SELECCION = new Set([18, 19, 20, 21, 22, 26]);
+const LIMITE_CANDIDATOS_RQ = 30;
+
+const mensajeDisponibilidadRQ = (motivo, esSugerencia) => {
+  switch (motivo) {
+    case "SIN_PERFIL":
+      return "Esta RQ no tiene perfil asignado. Puedes buscar por nombre o documento.";
+    case "SIN_EMPRESA":
+      return "La RQ debe tener una empresa contratante activa.";
+    case "SIN_CUPOS":
+      return "La RQ no tiene cupos activos disponibles.";
+    case "RQ_NO_GESTIONABLE":
+      return "Esta RQ ya no permite vincular candidatos.";
+    case "BUSQUEDA_CORTA":
+      return "Escribe al menos dos caracteres para buscar.";
+    default:
+      return esSugerencia
+        ? "No hay candidatos disponibles asignados al perfil solicitado. Puedes buscar manualmente por nombre o documento."
+        : "No se encontraron candidatos disponibles con esa búsqueda.";
+  }
+};
+
 const SeleccionRQView = () => {
   const [rqs, setRqs] = useState([]);
   const [tipificaciones, setTipificaciones] = useState([]);
@@ -122,10 +145,12 @@ const SeleccionRQView = () => {
   const [busquedaCandidatoPorRq, setBusquedaCandidatoPorRq] = useState({});
   const [candidatoSeleccionadoPorRq, setCandidatoSeleccionadoPorRq] = useState({});
   const [salarioPorRq, setSalarioPorRq] = useState({});
-  const [resultadosAspirantesPorRq, setResultadosAspirantesPorRq] = useState({});
-  const [buscandoAspirantePorRq, setBuscandoAspirantePorRq] = useState({});
+  const [consultaCandidatos, setConsultaCandidatos] = useState(null);
+  const [paginaCandidatosPorRq, setPaginaCandidatosPorRq] = useState({});
+  const [revisionCandidatos, setRevisionCandidatos] = useState(0);
   const [modalCandidatoVinculado, setModalCandidatoVinculado] = useState(null);
   const [confirmacionAvance, setConfirmacionAvance] = useState(null);
+  const [alertaAvance, setAlertaAvance] = useState(null);
   const [descargandoExcel, setDescargandoExcel] = useState(false);
   const [fechaInicioContratados, setFechaInicioContratados] = useState("");
   const [fechaFinContratados, setFechaFinContratados] = useState("");
@@ -268,7 +293,7 @@ const SeleccionRQView = () => {
     );
   };
 
-  const ejecutarAccion = async (idRq, accion, mensajeExito) => {
+  const ejecutarAccion = async (idRq, accion, mensajeExito, alFallar) => {
     if (rqs.some((rq) => String(rq.IdRQOperaciones) === String(idRq) && esCancelada(rq))) {
       setError("La RQ está cancelada y solo permite consulta.");
       return false;
@@ -295,7 +320,9 @@ const SeleccionRQView = () => {
       return true;
     } catch (err) {
       console.error("Error gestionando RQ de Selección:", err);
-      setError(err?.message || "No fue posible completar la operación.");
+      const detalle = err?.message || "No fue posible completar la operación.";
+      if (typeof alFallar === "function") alFallar(detalle);
+      else setError(detalle);
       return false;
     } finally {
       setGuardando(null);
@@ -430,7 +457,11 @@ const SeleccionRQView = () => {
             },
           }
         ),
-      "Candidato enviado a Contratación (estado 24) correctamente."
+      "Candidato enviado a Contratación (estado 24) correctamente.",
+      (detalle) => {
+        setConfirmacionAvance(null);
+        setAlertaAvance(detalle);
+      }
     );
     if (ok) setConfirmacionAvance(null);
   };
@@ -464,34 +495,49 @@ const SeleccionRQView = () => {
   const obtenerEstadoAspirante = (aspirante) =>
     textoSeguro(aspirante?.EstadoProceso ?? aspirante?.estadoProceso ?? aspirante?.estado ?? aspirante?.Estado, "Estado no registrado");
 
-  const ESTADOS_GESTIONABLES_SELECCION = new Set([18, 19, 20, 21, 22, 26, 34]);
-
-  const candidatosDisponibles = (idRq) =>
-    Array.isArray(resultadosAspirantesPorRq[idRq])
-      ? resultadosAspirantesPorRq[idRq]
-      : [];
+  // Una sola consulta visible, ligada a la RQ expandida y a la búsqueda actual.
+  // Vacío = recomendaciones automáticas; al escribir = búsqueda manual.
+  const rqConsulta = rqsFiltradas.find((rq) => rq.IdRQOperaciones === rqExpandida);
+  const terminoConsulta = String(busquedaCandidatoPorRq[rqExpandida] || "").trim();
+  const seleccionadoConsulta = Boolean(candidatoSeleccionadoPorRq[rqExpandida]);
+  const paginaConsulta = paginaCandidatosPorRq[rqExpandida] || 0;
+  const activosConsulta = (Array.isArray(rqConsulta?.Candidatos) ? rqConsulta.Candidatos : [])
+    .filter((candidato) => candidato.ActivoVinculacion).length;
+  const puedeConsultarCandidatos = Boolean(
+    rqConsulta && !esCancelada(rqConsulta) &&
+    ["ABIERTO", "EN_PROCESO"].includes(pestanaActiva) &&
+    activosConsulta < Number(rqConsulta.CantidadSolicitada || 1) &&
+    !seleccionadoConsulta && terminoConsulta.length !== 1
+  );
+  const claveConsulta = JSON.stringify([
+    rqExpandida, rqConsulta?.IdPerfilRQ, rqConsulta?.IdTipificacionRQSeleccion,
+    rqConsulta?.FechaActualizacion, activosConsulta, terminoConsulta,
+    paginaConsulta, revisionCandidatos,
+  ]);
 
   useEffect(() => {
-    const idRq = rqExpandida;
-    if (!idRq || ["CERRADO", "CANCELADO"].includes(pestanaActiva)) return undefined;
-
-    const termino = String(busquedaCandidatoPorRq[idRq] || "").trim();
-    if (termino.length < 2 || candidatoSeleccionadoPorRq[idRq]) {
-      setResultadosAspirantesPorRq((actual) => ({ ...actual, [idRq]: [] }));
-      setBuscandoAspirantePorRq((actual) => ({ ...actual, [idRq]: false }));
+    if (!puedeConsultarCandidatos) {
+      setConsultaCandidatos(null);
       return undefined;
     }
 
+    const idRq = rqExpandida;
     const controlador = new AbortController();
-    const temporizador = window.setTimeout(async () => {
-      setBuscandoAspirantePorRq((actual) => ({ ...actual, [idRq]: true }));
+    setConsultaCandidatos({ clave: claveConsulta, cargando: true, data: [] });
 
+    const temporizador = window.setTimeout(async () => {
       try {
         const authToken = token();
         if (!authToken) throw new Error("No se encontró una sesión válida.");
 
+        const parametros = new URLSearchParams({
+          search: terminoConsulta,
+          solo_perfil: terminoConsulta ? "false" : "true",
+          limit: String(LIMITE_CANDIDATOS_RQ),
+          offset: String(paginaConsulta * LIMITE_CANDIDATOS_RQ),
+        });
         const response = await fetch(
-          `${API_BASE_URL}/aspirantes?search=${encodeURIComponent(termino)}`,
+          `${API_BASE_URL}/seleccion/rq/${idRq}/candidatos-disponibles?${parametros.toString()}`,
           {
             method: "GET",
             headers: {
@@ -504,67 +550,56 @@ const SeleccionRQView = () => {
 
         if (!response.ok) {
           throw new Error(
-            await mensajeErrorApi(
-              response,
-              "No fue posible buscar aspirantes para la RQ."
-            )
+            await mensajeErrorApi(response, "No fue posible consultar candidatos disponibles para la RQ.")
           );
         }
-
-        const data = await response.json();
-        const lista = Array.isArray(data)
-          ? data
-          : Array.isArray(data?.data)
-          ? data.data
-          : Array.isArray(data?.aspirantes)
-          ? data.aspirantes
-          : [];
-
-        const filtrados = lista
-          .filter((aspirante) => {
-            const idRegistro = obtenerIdRegistroPersonal(aspirante);
-            if (!idRegistro) return false;
-
-            const idEstadoProceso = Number(
-              aspirante.IdEstadoProceso ??
-                aspirante.idEstadoProceso ??
-                aspirante.id_estado_proceso ??
-                aspirante.estadoId ??
-                aspirante.idEstado ??
-                0
-            );
-
-            return ESTADOS_GESTIONABLES_SELECCION.has(idEstadoProceso);
-          })
-          .slice(0, 8);
-
-        setResultadosAspirantesPorRq((actual) => ({
-          ...actual,
-          [idRq]: filtrados,
-        }));
-      } catch (err) {
-        if (err?.name !== "AbortError") {
-          console.error("Error buscando aspirantes para RQ:", err);
-          setResultadosAspirantesPorRq((actual) => ({ ...actual, [idRq]: [] }));
-          setError(err?.message || "No fue posible buscar aspirantes.");
+        const resultado = await response.json();
+        if (!Array.isArray(resultado?.data) || String(resultado.IdRQOperaciones) !== String(idRq)) {
+          throw new Error("La consulta de candidatos no devolvió una respuesta válida para esta RQ.");
         }
-      } finally {
+        const vistos = new Set();
+        const lista = resultado.data.filter((aspirante) => {
+          const id = obtenerIdRegistroPersonal(aspirante);
+          const estado = Number(aspirante?.IdEstadoProceso ?? 0);
+          if (!id || vistos.has(String(id)) || !ESTADOS_GESTIONABLES_SELECCION.has(estado)) return false;
+          if (!terminoConsulta && aspirante?.PerfilCompatible !== true) return false;
+          vistos.add(String(id));
+          return true;
+        });
         if (!controlador.signal.aborted) {
-          setBuscandoAspirantePorRq((actual) => ({ ...actual, [idRq]: false }));
+          setConsultaCandidatos({
+            clave: claveConsulta,
+            cargando: false,
+            data: lista,
+            motivo: resultado.motivo || null,
+            hasMore: resultado.has_more === true,
+          });
+        }
+      } catch (err) {
+        if (!controlador.signal.aborted && err?.name !== "AbortError") {
+          console.error("Error consultando candidatos para RQ:", err);
+          setConsultaCandidatos({
+            clave: claveConsulta,
+            cargando: false,
+            data: [],
+            error: err?.message || "No fue posible consultar candidatos.",
+          });
         }
       }
-    }, 350);
+    }, terminoConsulta ? 350 : 0);
 
     return () => {
       window.clearTimeout(temporizador);
       controlador.abort();
     };
-  }, [
-    rqExpandida,
-    pestanaActiva,
-    busquedaCandidatoPorRq,
-    candidatoSeleccionadoPorRq,
-  ]);
+  }, [puedeConsultarCandidatos, claveConsulta, rqConsulta, rqExpandida, terminoConsulta, paginaConsulta]);
+
+  const resultadoConsultaActual = consultaCandidatos?.clave === claveConsulta
+    ? consultaCandidatos : null;
+
+  const cambiarPaginaCandidatos = (idRq, pagina) => {
+    setPaginaCandidatosPorRq((actual) => ({ ...actual, [idRq]: Math.max(0, pagina) }));
+  };
 
   const seleccionarCandidato = (idRq, aspirante) => {
     const idRegistro = obtenerIdRegistroPersonal(aspirante);
@@ -584,7 +619,7 @@ const SeleccionRQView = () => {
       ...actual,
       [idRq]: obtenerNombreCompletoAspirante(aspirante),
     }));
-    setResultadosAspirantesPorRq((actual) => ({ ...actual, [idRq]: [] }));
+    cambiarPaginaCandidatos(idRq, 0);
   };
 
   const descargarExcelContratados = async () => {
@@ -746,7 +781,12 @@ const SeleccionRQView = () => {
               onClick={cargarDatos}
               disabled={cargando}
             >
-              {cargando ? "Actualizando..." : "Actualizar"}
+              {cargando ? (
+                <>
+                  <Loader2 aria-hidden="true" className="mr-2 h-4 w-4 motion-safe:animate-spin" />
+                  Actualizando...
+                </>
+              ) : "Actualizar"}
             </Button>
           </div>
         </section>
@@ -842,7 +882,7 @@ const SeleccionRQView = () => {
                         : "border-slate-200 bg-white text-slate-800 hover:bg-slate-50"
                     }`}
                   >
-                    {estado.label} ({resumen[estado.id] || 0})
+                    {estado.label} ({cargando ? "…" : resumen[estado.id] || 0})
                   </button>
                 ))}
               </div>
@@ -850,7 +890,7 @@ const SeleccionRQView = () => {
               <Button
                 type="button"
                 onClick={descargarExcel}
-                disabled={descargandoExcel}
+                disabled={cargando || descargandoExcel}
                 className="w-full bg-emerald-700 text-white hover:bg-emerald-800 sm:w-auto"
               >
                 {descargandoExcel ? "Generando Excel..." : "Descargar Excel"}
@@ -883,8 +923,19 @@ const SeleccionRQView = () => {
         )}
 
         {cargando ? (
-          <section className="rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm">
-            <p className="text-sm text-slate-600">Consultando requisiciones...</p>
+          <section
+            role="status"
+            aria-live="polite"
+            aria-busy="true"
+            className="flex min-h-52 flex-col items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm"
+          >
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50">
+              <Loader2 aria-hidden="true" className="h-8 w-8 text-emerald-700 motion-safe:animate-spin" />
+            </div>
+            <p className="text-base font-semibold text-slate-800">Consultando requisiciones...</p>
+            <p className="text-sm text-slate-500">
+              Estamos cargando la información. Por favor, espera un momento.
+            </p>
           </section>
         ) : rqsFiltradas.length === 0 ? (
           <section className="rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm">
@@ -1189,13 +1240,16 @@ const SeleccionRQView = () => {
                               Candidato para la RQ
                             </label>
 
-                            <div className="relative mt-2">
+                            <div className="mt-2">
                               <input
                                 type="text"
                                 autoComplete="off"
+                                maxLength={100}
                                 value={busquedaCandidatoPorRq[rq.IdRQOperaciones] || ""}
+                                disabled={guardando === rq.IdRQOperaciones}
                                 onChange={(event) => {
                                   const valor = event.target.value;
+                                  cambiarPaginaCandidatos(rq.IdRQOperaciones, 0);
                                   setBusquedaCandidatoPorRq((actual) => ({
                                     ...actual,
                                     [rq.IdRQOperaciones]: valor,
@@ -1205,57 +1259,105 @@ const SeleccionRQView = () => {
                                     delete copia[rq.IdRQOperaciones];
                                     return copia;
                                   });
+                                  setSalarioPorRq((actual) => {
+                                    const copia = { ...actual };
+                                    delete copia[rq.IdRQOperaciones];
+                                    return copia;
+                                  });
                                 }}
                                 placeholder="Busca por documento, nombre o apellido..."
                                 className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm outline-none focus:border-emerald-500"
                               />
 
-                              {!candidatoSeleccionadoPorRq[rq.IdRQOperaciones] &&
-                                (busquedaCandidatoPorRq[rq.IdRQOperaciones] || "").trim()
-                                  .length >= 2 && (
-                                  <div className="absolute z-30 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl">
-                                    {buscandoAspirantePorRq[rq.IdRQOperaciones] ? (
-                                      <div className="p-4 text-sm text-slate-500">
-                                        Buscando aspirantes...
+                              {!candidatoSeleccionadoPorRq[rq.IdRQOperaciones] && (
+                                <div className="mt-2 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                                  <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
+                                    <p className="text-xs font-semibold text-slate-700">
+                                      {terminoConsulta ? "Resultados de búsqueda" : "Candidatos recomendados por perfil"}
+                                    </p>
+                                    <button
+                                      type="button"
+                                      disabled={resultadoConsultaActual?.cargando || guardando === rq.IdRQOperaciones}
+                                      onClick={() => {
+                                        cambiarPaginaCandidatos(rq.IdRQOperaciones, 0);
+                                        setRevisionCandidatos((actual) => actual + 1);
+                                      }}
+                                      className="text-xs font-semibold text-emerald-700 hover:text-emerald-900 disabled:opacity-50"
+                                    >
+                                      Actualizar
+                                    </button>
+                                  </div>
+
+                                  <div className="max-h-64 overflow-y-auto" aria-live="polite">
+                                    {terminoConsulta.length === 1 ? (
+                                      <p className="p-3 text-sm text-slate-500">Escribe al menos dos caracteres para buscar.</p>
+                                    ) : !resultadoConsultaActual || resultadoConsultaActual.cargando ? (
+                                      <div role="status" className="flex items-center gap-2 p-3 text-sm text-slate-500">
+                                        <Loader2 aria-hidden="true" className="h-4 w-4 shrink-0 text-emerald-700 motion-safe:animate-spin" />
+                                        <span>Consultando candidatos disponibles...</span>
                                       </div>
-                                    ) : candidatosDisponibles(rq.IdRQOperaciones).length === 0 ? (
-                                      <div className="p-4 text-sm text-slate-500">
-                                        No se encontraron aspirantes gestionables con esa búsqueda.
-                                      </div>
+                                    ) : resultadoConsultaActual.error ? (
+                                      <p className="p-3 text-sm text-red-700">{resultadoConsultaActual.error}</p>
+                                    ) : resultadoConsultaActual.data.length === 0 ? (
+                                      <p className="p-3 text-sm text-slate-500">
+                                        {mensajeDisponibilidadRQ(resultadoConsultaActual.motivo, !terminoConsulta)}
+                                      </p>
                                     ) : (
-                                      candidatosDisponibles(rq.IdRQOperaciones).map(
-                                        (aspirante, indice) => {
-                                          const idRegistro =
-                                            obtenerIdRegistroPersonal(aspirante);
-                                          return (
-                                            <button
-                                              key={`${idRegistro || "asp"}-${indice}`}
-                                              type="button"
-                                              onClick={() =>
-                                                seleccionarCandidato(
-                                                  rq.IdRQOperaciones,
-                                                  aspirante
-                                                )
-                                              }
-                                              className="block w-full border-b border-slate-100 px-4 py-3 text-left last:border-b-0 hover:bg-emerald-50"
-                                            >
-                                              <p className="font-semibold text-slate-900">
-                                                {obtenerNombreCompletoAspirante(aspirante)}
-                                              </p>
-                                              <p className="mt-1 text-xs text-slate-500">
-                                                CC {obtenerDocumentoAspirante(aspirante)}
-                                                {" · "}
-                                                {obtenerCargoAspirante(aspirante)}
-                                                {" · "}
-                                                {obtenerEstadoAspirante(aspirante)}
-                                              </p>
-                                            </button>
-                                          );
-                                        }
-                                      )
+                                      resultadoConsultaActual.data.map((aspirante) => (
+                                        <button
+                                          key={obtenerIdRegistroPersonal(aspirante)}
+                                          type="button"
+                                          disabled={guardando === rq.IdRQOperaciones}
+                                          onClick={() => seleccionarCandidato(rq.IdRQOperaciones, aspirante)}
+                                          className="block w-full border-b border-slate-100 px-3 py-2 text-left last:border-b-0 hover:bg-emerald-50 focus:bg-emerald-50 disabled:opacity-50"
+                                        >
+                                          <div className="flex flex-wrap items-start justify-between gap-1">
+                                            <p className="text-sm font-semibold text-slate-900">
+                                              {obtenerNombreCompletoAspirante(aspirante)}
+                                            </p>
+                                            {aspirante.PerfilCompatible && (
+                                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                                                Perfil solicitado
+                                              </span>
+                                            )}
+                                          </div>
+                                          <p className="mt-0.5 text-xs text-slate-500">
+                                            CC {obtenerDocumentoAspirante(aspirante)} · {obtenerEstadoAspirante(aspirante)}
+                                          </p>
+                                          <p className="mt-0.5 text-xs text-slate-500">
+                                            Perfil: {aspirante.CodigoPerfil
+                                              ? `${aspirante.CodigoPerfil} - ${textoSeguro(aspirante.DescripcionPerfil)}`
+                                              : "Sin perfil asignado"}
+                                          </p>
+                                        </button>
+                                      ))
                                     )}
                                   </div>
-                                )}
+
+                                  {resultadoConsultaActual && !resultadoConsultaActual.cargando &&
+                                    !resultadoConsultaActual.error && (paginaConsulta > 0 || resultadoConsultaActual.hasMore) && (
+                                      <div className="flex items-center justify-between gap-2 border-t border-slate-200 px-3 py-2">
+                                        <button
+                                          type="button"
+                                          disabled={paginaConsulta === 0 || guardando === rq.IdRQOperaciones}
+                                          onClick={() => cambiarPaginaCandidatos(rq.IdRQOperaciones, paginaConsulta - 1)}
+                                          className="text-xs font-semibold text-emerald-700 disabled:text-slate-400"
+                                        >
+                                          Anterior
+                                        </button>
+                                        <span className="text-xs text-slate-500">Página {paginaConsulta + 1}</span>
+                                        <button
+                                          type="button"
+                                          disabled={!resultadoConsultaActual.hasMore || guardando === rq.IdRQOperaciones}
+                                          onClick={() => cambiarPaginaCandidatos(rq.IdRQOperaciones, paginaConsulta + 1)}
+                                          className="text-xs font-semibold text-emerald-700 disabled:text-slate-400"
+                                        >
+                                          Siguiente
+                                        </button>
+                                      </div>
+                                    )}
+                                </div>
+                              )}
                             </div>
 
                             {candidatoSeleccionadoPorRq[rq.IdRQOperaciones] && (
@@ -1357,9 +1459,8 @@ const SeleccionRQView = () => {
                             )}
 
                             <p className="mt-2 text-xs text-slate-500">
-                              Busca al aspirante por documento, nombre o apellido. Sus datos se cargan automáticamente.
-                              Al guardar queda asociado a esta RQ para conservar la trazabilidad del proceso.
-                              Solo se muestran personas que continúan en estados gestionables de Selección; se excluyen contratados, desistidos, rechazados y estados de RRLL/retiros.
+                              La lista muestra candidatos disponibles asignados al perfil de esta RQ.
+                              También puedes buscar manualmente por documento o nombre. Selecciona una persona para continuar con la vinculación.
                             </p>
 
                               </>
@@ -1593,6 +1694,22 @@ const SeleccionRQView = () => {
                   {guardando === confirmacionAvance.idRq ? "Enviando..." : "Confirmar avance"}
                 </Button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {alertaAvance && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4">
+            <div role="alertdialog" aria-modal="true" aria-labelledby="titulo-alerta-avance" aria-describedby="detalle-alerta-avance" className="w-full max-w-md rounded-2xl border border-amber-200 bg-white p-6 shadow-2xl">
+              <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                <AlertCircle className="h-8 w-8" />
+              </div>
+              <h2 id="titulo-alerta-avance" className="text-xl font-bold text-slate-900">
+                {/asignación pendiente de guardar|cargo, cliente y salario/i.test(alertaAvance) ? "Asignación pendiente de guardar" : "No es posible avanzar a Contratación"}
+              </h2>
+              <p id="detalle-alerta-avance" className="mt-3 text-sm leading-6 text-slate-700">{alertaAvance}</p>
+              <p className="mt-3 text-sm text-slate-600">Abra el detalle del candidato en Selección y complete la información pendiente. El caso conserva su estado actual.</p>
+              <Button type="button" className="mt-5 w-full bg-emerald-700 text-white hover:bg-emerald-800" onClick={() => setAlertaAvance(null)}>Entendido</Button>
             </div>
           </div>
         )}

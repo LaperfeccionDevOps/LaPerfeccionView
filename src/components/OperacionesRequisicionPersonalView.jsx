@@ -27,31 +27,12 @@ const FORMULARIO_INICIAL = {
   idCiudad: "",
   ciudadOtro: "",
   idTipoContrato: "",
-  turno: "",
+  duracionContratoMeses: "",
   idMotivoVacanteRQ: "",
   cantidadSolicitada: "1",
   idEmpresaContratante: "",
   observacionCliente: "",
 };
-
-const TURNOS = [
-  { value: "DIURNO", label: "Diurno" },
-  {
-    value: "DIURNO - MAÑANA Y TARDE",
-    label: "Diurno - Mañana y Tarde",
-  },
-  { value: "NOCTURNO", label: "Nocturno" },
-  { value: "ROTATIVO", label: "Rotativos" },
-];
-
-const CIUDADES_RQ_PERMITIDAS = [
-  { id: "10", label: "Bogotá" },
-  { id: "14", label: "Cajicá" },
-  { id: "29", label: "Facatativá" },
-  { id: "33", label: "Funza" },
-  { id: "62", label: "Mosquera" },
-  { id: "103", label: "Tocancipá" },
-];
 
 const CIUDAD_OTRO = "OTRO";
 
@@ -160,6 +141,38 @@ const normalizarTextoBusqueda = (valor = "") =>
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .trim();
+
+const obtenerIdCargoRQ = (cargo) =>
+  String(obtenerValor(cargo, ["IdCargo", "idCargo", "IDCARGO", "id", "value"]));
+
+const obtenerIdPerfilRQ = (perfil) =>
+  String(obtenerValor(perfil, ["IdPerfilRQ", "idPerfilRQ", "IDPERFILRQ", "id", "value"]));
+
+const perfilCorrespondeCargo = (perfil, idCargo) =>
+  Boolean(String(idCargo || "").trim()) &&
+  Array.isArray(perfil?.IdsCargo) &&
+  perfil.IdsCargo.some((id) => String(id) === String(idCargo));
+
+const obtenerOpcionesCargoPerfil = (catalogos, idCargo, idPerfilRQ) => {
+  const perfilSeleccionado = idPerfilRQ
+    ? catalogos.perfiles.find((perfil) => obtenerIdPerfilRQ(perfil) === String(idPerfilRQ)) || null
+    : null;
+
+  // Cualquiera de los dos campos puede ser el punto de partida.
+  // Las coincidencias se calculan por las relaciones activas del catálogo,
+  // no por similitud de nombres ni por el texto digitado.
+  return {
+    perfilSeleccionado,
+    perfilesDisponibles: idCargo
+      ? catalogos.perfiles.filter((perfil) => perfilCorrespondeCargo(perfil, idCargo))
+      : catalogos.perfiles,
+    cargosDisponibles: idPerfilRQ
+      ? catalogos.cargos.filter((cargo) =>
+          perfilCorrespondeCargo(perfilSeleccionado, obtenerIdCargoRQ(cargo))
+        )
+      : catalogos.cargos,
+  };
+};
 
 const CampoAutocompletar = ({
   id,
@@ -425,6 +438,7 @@ const OperacionesRequisicionPersonalView = () => {
   const [mensaje, setMensaje] = useState("");
   const [tipoMensaje, setTipoMensaje] = useState("info");
   const [modalExito, setModalExito] = useState(null);
+  const [reinicioCargoPerfil, setReinicioCargoPerfil] = useState(0);
 
   const construirHeaders = () => {
     const token = obtenerTokenAutenticacion();
@@ -536,27 +550,45 @@ const OperacionesRequisicionPersonalView = () => {
     formularioRef.current = {
       ...formularioRef.current,
       [campo]: valor,
+      ...(campo === "idTipoContrato" ? { duracionContratoMeses: "" } : {}),
     };
 
     setFormulario((actual) => ({
       ...actual,
       [campo]: valor,
+      ...(campo === "idTipoContrato" ? { duracionContratoMeses: "" } : {}),
     }));
 
     setMensaje("");
     setTipoMensaje("info");
   };
 
-  const perfilSeleccionado = useMemo(
-    () =>
-      catalogos.perfiles.find(
-        (perfil) =>
-          String(
-            obtenerValor(perfil, ["IdPerfilRQ", "idPerfilRQ", "IDPERFILRQ", "id", "value"])
-          ) === String(formulario.idPerfilRQ)
-      ) || null,
-    [catalogos.perfiles, formulario.idPerfilRQ]
+  const ciudadesRQ = useMemo(() => {
+    const ciudades = new Map();
+    for (const ciudad of catalogos.ciudades) {
+      const id = String(obtenerValor(ciudad, ["IdCiudad", "idCiudad"])).trim();
+      const label = String(obtenerValor(ciudad, ["NombreCiudad", "Nombre", "Ciudad", "nombreCiudad", "nombre", "ciudad", "label"])).trim();
+      if (id && label && id !== CIUDAD_OTRO) ciudades.set(id, { id, label });
+    }
+    return [...ciudades.values()].sort((a, b) =>
+      a.label.localeCompare(b.label, "es-CO", { sensitivity: "base" })
+    );
+  }, [catalogos.ciudades]);
+
+  const { perfilSeleccionado, perfilesDisponibles, cargosDisponibles } = useMemo(
+    () => obtenerOpcionesCargoPerfil(catalogos, formulario.idCargo, formulario.idPerfilRQ),
+    [catalogos, formulario.idCargo, formulario.idPerfilRQ]
   );
+
+  const limpiarCargoPerfil = () => {
+    // Reiniciar solamente estos filtros, sin perder los demás datos de la RQ.
+    const valoresVacios = { idCargo: "", idPerfilRQ: "" };
+    formularioRef.current = { ...formularioRef.current, ...valoresVacios };
+    setFormulario((actual) => ({ ...actual, ...valoresVacios }));
+    setReinicioCargoPerfil((actual) => actual + 1);
+    setMensaje("");
+    setTipoMensaje("info");
+  };
 
   const validarFormulario = (datos = formularioRef.current) => {
     const clienteValido = catalogos.clientes.some(
@@ -595,6 +627,7 @@ const OperacionesRequisicionPersonalView = () => {
 
     const perfilValido = catalogos.perfiles.some(
       (perfil) =>
+        perfilCorrespondeCargo(perfil, datos.idCargo) &&
         String(
           obtenerValor(perfil, [
             "IdPerfilRQ",
@@ -607,7 +640,7 @@ const OperacionesRequisicionPersonalView = () => {
     );
 
     if (!String(datos.idPerfilRQ || "").trim() || !perfilValido) {
-      return "Debes seleccionar el perfil de la lista.";
+      return "Debes seleccionar un perfil habilitado para el cargo solicitado.";
     }
 
     if (!String(datos.cargoAprobadoPlanta || "").trim()) {
@@ -616,6 +649,12 @@ const OperacionesRequisicionPersonalView = () => {
 
     if (!datos.idCiudad) {
       return "Debes seleccionar la ciudad.";
+    }
+
+    if (datos.idCiudad !== CIUDAD_OTRO && !ciudadesRQ.some(
+      (ciudad) => ciudad.id === String(datos.idCiudad)
+    )) {
+      return "Debes seleccionar una ciudad habilitada de la lista.";
     }
 
     if (
@@ -629,8 +668,8 @@ const OperacionesRequisicionPersonalView = () => {
       return "Debes seleccionar el tipo de contrato.";
     }
 
-    if (!datos.turno) {
-      return "Debes seleccionar el horario.";
+    if (String(datos.idTipoContrato) === "2" && !["2", "4", "6", "12"].includes(String(datos.duracionContratoMeses))) {
+      return "Debes seleccionar la duración del contrato.";
     }
 
     if (!datos.idMotivoVacanteRQ) {
@@ -702,7 +741,9 @@ const OperacionesRequisicionPersonalView = () => {
         "IdTipoContrato",
         datosFormulario.idTipoContrato
       );
-      body.append("Turno", datosFormulario.turno);
+      if (String(datosFormulario.idTipoContrato) === "2") {
+        body.append("DuracionContratoMeses", datosFormulario.duracionContratoMeses);
+      }
       body.append(
         "IdMotivoVacanteRQ",
         datosFormulario.idMotivoVacanteRQ
@@ -749,17 +790,16 @@ const OperacionesRequisicionPersonalView = () => {
         );
       }
 
-      const idRQ =
-        data?.data?.IdRQOperaciones ||
-        data?.IdRQOperaciones ||
-        "";
+      const consecutivo = data?.data?.ConsecutivoRQ ?? data?.ConsecutivoRQ;
+      const codigoRQ = String(data?.data?.CodigoRQ || data?.CodigoRQ || "").trim() ||
+        (consecutivo != null ? `RQ-GTH-${consecutivo}` : "");
 
       // El éxito se muestra en un modal grande y centrado.
       // Las advertencias y errores continúan usando la franja informativa superior.
       setMensaje("");
       setTipoMensaje("info");
       setModalExito({
-        idRQ: idRQ || "",
+        codigoRQ,
         mensaje:
           data?.message ||
           "La requisición de personal fue enviada correctamente a Selección.",
@@ -772,6 +812,7 @@ const OperacionesRequisicionPersonalView = () => {
       setFormulario({
         ...FORMULARIO_INICIAL,
       });
+      setReinicioCargoPerfil((actual) => actual + 1);
 
       window.scrollTo({
         top: 0,
@@ -801,6 +842,7 @@ const OperacionesRequisicionPersonalView = () => {
     setFormulario({
       ...FORMULARIO_INICIAL,
     });
+    setReinicioCargoPerfil((actual) => actual + 1);
     setMensaje("");
     setTipoMensaje("info");
   };
@@ -887,6 +929,19 @@ const OperacionesRequisicionPersonalView = () => {
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 md:col-span-2">
+                      <p className="text-xs text-gray-600">
+                        Puedes elegir primero el cargo o el perfil. Las opciones del otro campo se filtran automáticamente.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={limpiarCargoPerfil}
+                        disabled={enviando}
+                        className="text-xs font-medium text-emerald-700 underline hover:text-emerald-800 disabled:opacity-50"
+                      >
+                        Limpiar cargo y perfil
+                      </button>
+                    </div>
                     <CampoAutocompletar
                       id="rq-cliente"
                       label="Cliente"
@@ -911,16 +966,15 @@ const OperacionesRequisicionPersonalView = () => {
                     />
 
                     <CampoAutocompletar
+                      key={`rq-cargo-${reinicioCargoPerfil}`}
                       id="rq-cargo"
                       label="Cargo solicitado"
                       value={formulario.idCargo}
                       onChange={(valor) => {
                         actualizarCampo("idCargo", String(valor || ""));
                       }}
-                      opciones={catalogos.cargos}
-                      obtenerId={(cargo) =>
-                        obtenerValor(cargo, ["IdCargo", "idCargo", "IDCARGO", "id", "value"])
-                      }
+                      opciones={cargosDisponibles}
+                      obtenerId={obtenerIdCargoRQ}
                       obtenerTexto={(cargo) =>
                         obtenerValor(cargo, [
                           "NombreCargo",
@@ -929,21 +983,27 @@ const OperacionesRequisicionPersonalView = () => {
                           "nombre",
                         ])
                       }
-                      placeholder="Escribe el nombre del cargo..."
+                      placeholder={
+                        formulario.idPerfilRQ
+                          ? cargosDisponibles.length
+                            ? "Busca un cargo asociado al perfil..."
+                            : "Sin cargos asociados al perfil"
+                          : "Escribe el nombre del cargo..."
+                      }
                       required
                     />
 
                     <CampoAutocompletar
+                      key={`rq-perfil-${reinicioCargoPerfil}`}
                       id="rq-perfil"
                       label="Perfil"
                       value={formulario.idPerfilRQ}
                       onChange={(valor) => {
                         actualizarCampo("idPerfilRQ", String(valor || ""));
                       }}
-                      opciones={catalogos.perfiles}
-                      obtenerId={(perfil) =>
-                        obtenerValor(perfil, ["IdPerfilRQ", "idPerfilRQ", "IDPERFILRQ", "id", "value"])
-                      }
+                      opciones={perfilesDisponibles}
+                      disabled={loadingCatalogos}
+                      obtenerId={obtenerIdPerfilRQ}
                       obtenerTexto={(perfil) => {
                         const codigo = obtenerValor(perfil, [
                           "CodigoPerfil",
@@ -1006,7 +1066,13 @@ const OperacionesRequisicionPersonalView = () => {
                           .filter(Boolean)
                           .join(" ")
                       }
-                      placeholder="Escribe código o descripción del perfil..."
+                      placeholder={
+                        formulario.idCargo
+                          ? perfilesDisponibles.length
+                            ? "Busca un perfil asociado al cargo..."
+                            : "Sin perfiles habilitados"
+                          : "Escribe código o descripción del perfil..."
+                      }
                       required
                     />
 
@@ -1046,28 +1112,11 @@ const OperacionesRequisicionPersonalView = () => {
                           Selecciona una ciudad
                         </option>
 
-                        {CIUDADES_RQ_PERMITIDAS.map((ciudadPermitida) => {
-                          const existeEnCatalogo = catalogos.ciudades.some(
-                            (ciudad) =>
-                              String(
-                                obtenerValor(ciudad, [
-                                  "IdCiudad",
-                                  "idCiudad",
-                                ])
-                              ) === ciudadPermitida.id
-                          );
-
-                          if (!existeEnCatalogo) return null;
-
-                          return (
-                            <option
-                              key={ciudadPermitida.id}
-                              value={ciudadPermitida.id}
-                            >
-                              {ciudadPermitida.label}
-                            </option>
-                          );
-                        })}
+                        {ciudadesRQ.map((ciudad) => (
+                          <option key={ciudad.id} value={ciudad.id}>
+                            {ciudad.label}
+                          </option>
+                        ))}
 
                         <option value={CIUDAD_OTRO}>Otro</option>
                       </CampoSelect>
@@ -1136,29 +1185,14 @@ const OperacionesRequisicionPersonalView = () => {
                       })}
                     </CampoSelect>
 
-                    <CampoSelect
-                      id="rq-turno"
-                      label="Horario"
-                      value={formulario.turno}
-                      onChange={(valor) =>
-                        actualizarCampo("turno", valor)
-                      }
-                      required
-                    >
-                      <option value="">
-                        Selecciona un horario
-                      </option>
-
-                      {TURNOS.map((turno) => (
-                        <option
-                          key={turno.value}
-                          value={turno.value}
-                        >
-                          {turno.label}
-                        </option>
-                      ))}
-                    </CampoSelect>
-
+                    {String(formulario.idTipoContrato) === "2" && (
+                      <CampoSelect id="rq-duracion" label="Duración del contrato"
+                        value={formulario.duracionContratoMeses}
+                        onChange={(valor) => actualizarCampo("duracionContratoMeses", valor)} required>
+                        <option value="">Selecciona la duración</option>
+                        {[2, 4, 6, 12].map((meses) => <option key={meses} value={String(meses)}>{meses} MESES</option>)}
+                      </CampoSelect>
+                    )}
                     <CampoSelect
                       id="rq-motivo"
                       label="Motivo de la vacante"
@@ -1422,11 +1456,9 @@ const OperacionesRequisicionPersonalView = () => {
                 ¡Requisición enviada!
               </h2>
 
-              {modalExito.idRQ && (
-                <div className="mx-auto mt-4 inline-flex items-center rounded-full border border-emerald-200 bg-emerald-100 px-4 py-2 text-base font-extrabold text-emerald-800">
-                  RQ #{modalExito.idRQ}
-                </div>
-              )}
+              <div className="mx-auto mt-4 inline-flex items-center rounded-full border border-emerald-200 bg-emerald-100 px-4 py-2 text-base font-extrabold text-emerald-800">
+                {modalExito.codigoRQ || "Radicado pendiente de confirmación"}
+              </div>
 
               <p className="mx-auto mt-5 max-w-md text-base leading-relaxed text-gray-600 sm:text-lg">
                 La requisición de personal fue enviada correctamente al área de

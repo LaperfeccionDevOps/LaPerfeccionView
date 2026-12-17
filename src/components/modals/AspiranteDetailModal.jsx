@@ -69,6 +69,9 @@ import { crearCargo as crearCargoApi } from '../../services/cargosServiceApi';
 import { GetObservacionesExperienciaLaboral, GetContextoLaboralSeleccion, GuardarContextoLaboralSeleccion } from "../../services/experiencia_laboral";
 
 
+// Ocultar temporalmente la creación de clientes desde Selección.
+const MOSTRAR_CREAR_CLIENTE_EN_SELECCION = false;
+
 // Requisitos obligatorios para adjuntar documentos
 const requisitosObligatorios = [
   { id: 3, label: 'Hoja de vida' },
@@ -2154,6 +2157,99 @@ console.log('campos completos:', campos);
     }
   };
 
+  const mostrarAlertaAsignacionPendiente = () => {
+    setAlertaContexto({
+      titulo: 'Asignación pendiente de guardar',
+      mensaje: 'No es posible avanzar a Contratación. Complete el cargo, cliente y salario y oprima Guardar en Asignación de cargo y cliente, incluso si los datos ya aparecen diligenciados desde la RQ. Luego intente nuevamente.',
+      exito: false,
+      tab: 'entrevista',
+      asignacion: true,
+    });
+  };
+
+  // No basta con que los valores estén visibles: pueden provenir de una RQ
+  // o del ciclo laboral sin haber sido guardados en AsignacionCargoCliente.
+  const verificarAsignacionGuardadaParaAvance = async () => {
+    try {
+      const id = formData.idRegistroPersonal ?? formData.IdRegistroPersonal;
+      const respuesta = await axios.get(
+        `${API_BASE}/aspirantes/${id}/asignacion-guardada`,
+        { headers: authHeaders }
+      );
+      const guardada = respuesta?.data?.data;
+      const formulario = formData?.asignacionCargo || {};
+      const campos = ['IdCargo', 'IdCliente', 'Salario'];
+      if (!respuesta?.data?.success || !guardada ||
+          !campos.every(campo => Number(guardada[campo]) > 0 &&
+            Number(guardada[campo]) === Number(formulario[campo]))) {
+        mostrarAlertaAsignacionPendiente();
+        return false;
+      }
+      return true;
+    } catch (error) {
+      const detalle = error?.response?.data?.detail;
+      if (Number(error?.response?.status) === 400 &&
+          typeof detalle === 'string' && /asignación pendiente de guardar|cargo, cliente y salario/i.test(detalle)) {
+        mostrarAlertaAsignacionPendiente();
+      } else {
+        setAlertaContexto({
+          titulo: 'No fue posible verificar la asignación',
+          mensaje: 'No se pudo comprobar la asignación guardada. Intente nuevamente; el estado no ha cambiado.',
+          exito: false,
+          tab: 'entrevista',
+          asignacion: true,
+        });
+      }
+      return false;
+    }
+  };
+
+  // Muestra las validaciones de negocio devueltas por el API, tanto si
+  // el servicio retorna un Response HTTP como si lanza un error.
+  const mostrarErrorActualizacionEstado = (detalle, estadoInt, statusHttp) => {
+    if (typeof detalle !== 'string' || !detalle.trim()) return false;
+    const mensaje = detalle.trim();
+    const codigo = Number(statusHttp);
+
+    // Los fallos internos pueden contener detalles técnicos: no se muestran.
+    if (codigo >= 500) return false;
+
+    if (estadoInt === 24 && /Guarde nuevamente la entrevista con (las observaciones laborales|el concepto final de las referencias|la descripción académica)/i.test(mensaje)) {
+      setAlertaContexto({ titulo: 'Entrevista desactualizada', mensaje, exito: false, tab: 'entrevista' });
+      return true;
+    }
+    if (estadoInt === 24 && /cargo, cliente y salario/i.test(mensaje)) {
+      mostrarAlertaAsignacionPendiente();
+      return true;
+    }
+    if (mensaje.includes('documentos obligatorios de Seguridad')) {
+      setDocumentosSeguridadFaltantes(mensaje.split('Documentos pendientes:')[1]?.trim().split(';').map(s => s.trim()).filter(Boolean) || ['Revise los documentos de Seguridad']);
+      return true;
+    }
+    if (mensaje.includes('confirmación de referencias laborales')) {
+      setAlertaReferenciacionObligatoria(true);
+      return true;
+    }
+    if (mensaje.includes('entrevista de Selección')) {
+      setAlertaEntrevistaObligatoria(true);
+      return true;
+    }
+
+    // Las tres validaciones de vinculación se reconocen aun si el servicio
+    // encapsula la respuesta y no conserva el código HTTP.
+    const mensajesVinculacion = [
+      'El candidato no tiene una vinculación laboral. Asigne la empresa contratante.',
+      'La vinculación laboral no tiene empresa contratante asignada.',
+      'La empresa contratante asignada no está activa.',
+    ];
+    if ((estadoInt === 24 && mensajesVinculacion.includes(mensaje)) ||
+        (codigo >= 400 && codigo < 500)) {
+      window.alert(mensaje);
+      return true;
+    }
+    return false;
+  };
+
  const handleActualizarEstadoProceso = async () => {
   setSavingDatosProceso(true);
   try {
@@ -2208,13 +2304,12 @@ console.log('campos completos:', campos);
       Number(formData.asignacionCargo.Salario) > 0;
 
     if (estadoInt === 24) {
-      if (!validarDatosPersonalesEntrevista() || !validarContextoFamiliarGuardado() || !validarContextoAcademicoGuardado() || !validarContextoLaboralGuardado()) return;
       if (!tieneCargoCompleto || !tieneClienteCompleto || !tieneSalarioCompleto) {
-        window.alert(
-          'No es posible avanzar a contratación\n\nComplete el cargo, cliente y salario y oprima el botón Guardar en Asignación de Cargo y Cliente. Luego intente avanzar nuevamente.'
-        );
+        mostrarAlertaAsignacionPendiente();
         return;
       }
+      if (!(await verificarAsignacionGuardadaParaAvance())) return;
+      if (!validarDatosPersonalesEntrevista() || !validarContextoFamiliarGuardado() || !validarContextoAcademicoGuardado() || !validarContextoLaboralGuardado()) return;
     }
 
     if (estadoInt === 24) {
@@ -2340,44 +2435,30 @@ console.log('campos completos:', campos);
         className: 'seleccion-toast-exito bg-white border-emerald-500 border-2 text-slate-900 shadow-xl',
       });
     } else {
-      const cuerpoError = typeof response?.clone === 'function'
-        ? await response.clone().json().catch(() => null)
-        : null;
-      const detalle = cuerpoError?.detail || response?.data?.detail || response?.detail;
-      if (estadoInt === 24 && typeof detalle === 'string' && /Guarde nuevamente la entrevista con (las observaciones laborales|el concepto final de las referencias|la descripción académica)/i.test(detalle)) {
-        setAlertaContexto({ titulo: 'Entrevista desactualizada', mensaje: detalle, exito: false, tab: 'entrevista' });
-        return;
+      let cuerpoError = null;
+      if (typeof response?.clone === 'function') {
+        cuerpoError = await response.clone().json().catch(() => null);
+      } else if (typeof response?.json === 'function') {
+        cuerpoError = await response.json().catch(() => null);
       }
-      if (estadoInt === 24 && typeof detalle === 'string' && /cargo, cliente y salario/i.test(detalle)) {
-        window.alert('No es posible avanzar a contratación.\n\nComplete el cargo, cliente y salario y oprima el botón Guardar en Asignación de Cargo y Cliente, incluso si los datos ya aparecen diligenciados desde la RQ. Luego intente nuevamente.');
-        return;
-      }
+      const detalle = cuerpoError?.detail ?? response?.data?.detail ?? response?.detail;
+      if (mostrarErrorActualizacionEstado(detalle, estadoInt, response?.status)) return;
+
       window.alert(
         'No fue posible actualizar el estado.\n\nVerifique la información e intente nuevamente.'
       );
     }
   } catch (error) {
-    const detalleError = String(error?.response?.data?.detail || error?.message || '');
-    if (/Guarde nuevamente la entrevista con (las observaciones laborales|el concepto final de las referencias|la descripción académica)/i.test(detalleError)) {
-      setAlertaContexto({ titulo: 'Entrevista desactualizada', mensaje: detalleError, exito: false, tab: 'entrevista' });
-      return;
-    }
-    if (parseInt(formData.estadoProceso, 10) === 24 && /cargo, cliente y salario/i.test(detalleError)) {
-      window.alert('No es posible avanzar a contratación.\n\nComplete el cargo, cliente y salario y oprima el botón Guardar en Asignación de Cargo y Cliente, incluso si los datos ya aparecen diligenciados desde la RQ. Luego intente nuevamente.');
-      return;
-    }
-    if (detalleError.includes('documentos obligatorios de Seguridad')) {
-      setDocumentosSeguridadFaltantes(detalleError.split('Documentos pendientes:')[1]?.trim().split(';').map(s => s.trim()).filter(Boolean) || ['Revise los documentos de Seguridad']);
-      return;
-    }
-    if (detalleError.includes('confirmación de referencias laborales')) {
-      setAlertaReferenciacionObligatoria(true);
-      return;
-    }
-    if (detalleError.includes('entrevista de Selección')) {
-      setAlertaEntrevistaObligatoria(true);
-      return;
-    }
+    const detalleBackend = error?.response?.data?.detail ?? error?.data?.detail;
+    const codigoHttp = error?.response?.status ?? error?.status;
+    const estadoInt = parseInt(formData.estadoProceso, 10);
+    if (mostrarErrorActualizacionEstado(detalleBackend, estadoInt, codigoHttp)) return;
+
+    // Compatibilidad con servicios que convierten la validación del API en
+    // Error.message. Solo se reconocen los mensajes funcionales conocidos.
+    if (detalleBackend == null && mostrarErrorActualizacionEstado(error?.message, estadoInt,
+        Number(codigoHttp) >= 500 ? codigoHttp : undefined)) return;
+
     window.alert(
       'Error al actualizar el estado.\n\nNo fue posible actualizar el estado del proceso. Si el error persiste, comuníquese con el administrador.'
     );
@@ -5925,7 +6006,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                     <TabsContent value="entrevista" className="mt-0 space-y-6">
                            {/* ✅✅✅ NUEVO BLOQUE: Asignación cargo y cliente (JUSTO AQUÍ, debajo del historial) */}
                            <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">Para realizar la entrevista, primero debe asignar y guardar el cargo del aspirante.</div>
-                           <summary className="cursor-pointer select-none list-none px-4 py-3 flex items-center justify-between">
+                           <summary id="seleccion-asignacion-cargo-cliente" className="cursor-pointer select-none list-none px-4 py-3 flex items-center justify-between">
                               <span className="font-semibold text-gray-800">
                                  Asignación cargo y cliente
                               </span>
@@ -6039,21 +6120,23 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
 
                                  {/* CLIENTE */}
                                  <div className="space-y-2 min-w-0">
-                                    <div className="flex items-center justify-between gap-2">
+                                    <div className="flex min-h-7 items-center justify-between gap-2">
                                        <Label>Cliente</Label>
-                                       <Button
-                                          type="button"
-                                          variant="ghost"
-                                          size="sm"
-                                          className="h-7 px-2 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50"
-                                          onClick={() => {
-                                             setNuevoClienteNombre('');
-                                             setCrearClienteOpen(true);
-                                          }}
-                                       >
-                                          <Plus className="h-4 w-4 mr-1" />
-                                          Crear cliente
-                                       </Button>
+                                       {MOSTRAR_CREAR_CLIENTE_EN_SELECCION && (
+                                          <Button
+                                             type="button"
+                                             variant="ghost"
+                                             size="sm"
+                                             className="h-7 px-2 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50"
+                                             onClick={() => {
+                                                setNuevoClienteNombre('');
+                                                setCrearClienteOpen(true);
+                                             }}
+                                          >
+                                             <Plus className="h-4 w-4 mr-1" />
+                                             Crear cliente
+                                          </Button>
+                                       )}
                                     </div>
 
                                     <Select
@@ -6384,11 +6467,16 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
     <Dialog open={Boolean(alertaContexto)} onOpenChange={(open) => { if (!open) setAlertaContexto(null); }}>
       <DialogContent className="max-w-md rounded-2xl border-2 p-7 shadow-2xl" style={{ backgroundColor: '#ffffff', color: '#111827', zIndex: 10000, borderColor: alertaContexto?.exito ? '#059669' : '#fecaca' }}>
         <DialogHeader>
+          {alertaContexto?.asignacion && (
+            <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-amber-100">
+              <AlertCircle className="h-8 w-8 text-amber-700" />
+            </div>
+          )}
           <DialogTitle className={alertaContexto?.exito ? 'text-xl font-bold text-emerald-700' : 'text-xl font-bold text-red-700'}>{alertaContexto?.titulo}</DialogTitle>
           <DialogDescription className="pt-3 text-base text-slate-800">{alertaContexto?.mensaje}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button type="button" className="bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => { if (!alertaContexto?.exito) { setActiveTab(alertaContexto?.tab || 'familiar'); if (alertaContexto?.campo) setCampoPersonalPendiente(alertaContexto.campo); } setAlertaContexto(null); }}>{alertaContexto?.exito ? 'Aceptar' : alertaContexto?.tab === 'personal' ? 'Ir a Datos Personales' : alertaContexto?.tab === 'formacion' ? 'Ir a Formación y Educación' : alertaContexto?.tab === 'referencias' ? 'Ir a Referencias' : alertaContexto?.tab === 'entrevista' ? 'Ir a Entrevista' : 'Ir a Núcleo Familiar'}</Button>
+          <Button type="button" className="bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => { if (!alertaContexto?.exito) { setActiveTab(alertaContexto?.tab || 'familiar'); if (alertaContexto?.campo) setCampoPersonalPendiente(alertaContexto.campo); if (alertaContexto?.asignacion) requestAnimationFrame(() => document.getElementById('seleccion-asignacion-cargo-cliente')?.scrollIntoView({ block: 'start', behavior: 'smooth' })); } setAlertaContexto(null); }}>{alertaContexto?.exito ? 'Aceptar' : alertaContexto?.asignacion ? 'Ir a asignación de cargo y cliente' : alertaContexto?.tab === 'personal' ? 'Ir a Datos Personales' : alertaContexto?.tab === 'formacion' ? 'Ir a Formación y Educación' : alertaContexto?.tab === 'referencias' ? 'Ir a Referencias' : alertaContexto?.tab === 'entrevista' ? 'Ir a Entrevista' : 'Ir a Núcleo Familiar'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 const HomePage = () => {
   const { user } = useAuth();
   const location = useLocation();
+  const esVistaSeleccion = location.pathname.replace(/\/+$/, '') === '/seleccion';
   const esVistaGeneralAncha = ['/salidas-no-conformes/general', '/pqrf/general'].includes(location.pathname);
   const isOperaciones = user?.role === 'Operaciones';
   const isSuperAdmin = user?.role === 'Super Administrador';
@@ -110,14 +111,15 @@ const HomePage = () => {
               ? 'ml-0 w-full max-w-full overflow-x-hidden px-3 pb-4 pt-[4.25rem] sm:px-4'
               : 'ml-0 w-full max-w-full overflow-x-hidden px-3 pb-4 pt-16 sm:px-4'
             : isSidebarOpen
-              ? 'ml-72 p-8'
-              : 'ml-20 p-8'
+              ? cn('ml-72 p-8', esVistaSeleccion && 'px-4 xl:px-6')
+              : cn('ml-20 p-8', esVistaSeleccion && 'px-4 xl:px-6')
         )}
       >
         <div
           className={cn(
             'mx-auto w-full min-w-0',
             esVistaGeneralAncha ? 'max-w-none' : 'max-w-7xl',
+            esVistaSeleccion && !isMobile && 'max-w-none',
             (isMobile || isOperaciones) && 'overflow-x-hidden'
           )}
         >

@@ -90,13 +90,18 @@ const AsignacionPerfilZona = ({
   }, [idRegistroPersonal]);
 
   const obtenerTextoPerfil = (perfil) => {
+    const codigo = String(perfil.CodigoPerfil ?? "").trim();
+    const descripcion = String(perfil.DescripcionPerfil ?? "").trim();
+    const genero = String(perfil.Genero ?? "").trim();
+    const escolaridad = String(perfil.NivelEscolaridad ?? "").trim();
+    const observaciones = String(perfil.Observaciones ?? "").trim();
+
     return [
-      perfil.CodigoPerfil,
-      perfil.DescripcionPerfil,
-      perfil.Observaciones,
-    ]
-      .filter((valor) => valor && String(valor).trim())
-      .join(" — ");
+      [codigo, descripcion].filter(Boolean).join(" - "),
+      genero ? `Género: ${genero}` : "",
+      escolaridad ? `Escolaridad: ${escolaridad}` : "",
+      observaciones ? `Observaciones: ${observaciones}` : "",
+    ].filter(Boolean).join(" | ");
   };
 
   const handleGuardar = async () => {
