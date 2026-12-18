@@ -29,6 +29,9 @@ const LOGIN_URL = `${API_BASE_URL}/auth/login`;
 // Endpoint independiente para acceso del trabajador
 const WORKER_LOGIN_URL = `${API_BASE_URL}/auth/trabajador`;
 
+// Activar cuando se autorice el acceso al Portal del Trabajador.
+const WORKER_PORTAL_ENABLED = false;
+
 const LoginPage = () => {
   const { login } = useAuth();
   const navigate = useNavigate();
@@ -357,24 +360,26 @@ const LoginPage = () => {
           </div>
         </button>
 
-        <button
-          onClick={() => setView('worker')}
-          className="group relative flex items-center p-4 bg-white border-2 border-teal-100 rounded-2xl hover:border-teal-500 hover:shadow-lg transition-all duration-200 text-left w-full"
-        >
-          <div className="w-12 h-12 bg-teal-100 rounded-xl flex items-center justify-center text-teal-600 group-hover:bg-teal-600 group-hover:text-white transition-colors">
-            <User className="w-6 h-6" />
-          </div>
+        {WORKER_PORTAL_ENABLED && (
+          <button
+            onClick={() => setView('worker')}
+            className="group relative flex items-center p-4 bg-white border-2 border-teal-100 rounded-2xl hover:border-teal-500 hover:shadow-lg transition-all duration-200 text-left w-full"
+          >
+            <div className="w-12 h-12 bg-teal-100 rounded-xl flex items-center justify-center text-teal-600 group-hover:bg-teal-600 group-hover:text-white transition-colors">
+              <User className="w-6 h-6" />
+            </div>
 
-          <div className="ml-4">
-            <h3 className="font-bold text-gray-800 group-hover:text-teal-700">
-              Soy Trabajador
-            </h3>
+            <div className="ml-4">
+              <h3 className="font-bold text-gray-800 group-hover:text-teal-700">
+                Soy Trabajador
+              </h3>
 
-            <p className="text-sm text-gray-500">
-              Incapacidades y servicios laborales
-            </p>
-          </div>
-        </button>
+              <p className="text-sm text-gray-500">
+                Incapacidades y servicios laborales
+              </p>
+            </div>
+          </button>
+        )}
 
         <button
           onClick={() => setView('login')}
@@ -599,7 +604,7 @@ const LoginPage = () => {
           {view === 'selection' &&
             renderSelectionView()}
 
-          {view === 'worker' &&
+          {WORKER_PORTAL_ENABLED && view === 'worker' &&
             renderWorkerView()}
 
           {view === 'login' &&
