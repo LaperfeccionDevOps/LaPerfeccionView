@@ -12,6 +12,7 @@ import CreateContractIndefinido from "@/utils/plantillas/contrato/createContract
 import { getReporteSinergy } from '../services/reporteServiceApi';
 import { MotivoRechazoProceso } from '../services/motivoRechazoContratacion';
 import { MarcarContratadoProceso } from '../services/motivoContratadoContratacion';
+import { getApiUrl } from '../configFiles/api';
 
 
 // ✅ FIX: evita "Buffer is not defined" en navegador (Vite/React)
@@ -63,14 +64,8 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 // ✅ API BASE + Helpers
 // ------------------------------
 
-const API_BASE_URL = (
-  import.meta?.env?.VITE_API_BASE_URL ||
-  import.meta?.env?.VITE_API_URL ||
-  (window.location.hostname === "localhost"
-    ? "http://localhost:8000"
-    : "https://api.laperfeccion.app")
-).replace(/\/+$/, "");
-
+// Usar la misma configuración de API que los servicios del aplicativo.
+// Las rutas se pasan a getApiUrl sin el prefijo /api.
 
 const getAccessToken = () => {
   return (
@@ -98,7 +93,7 @@ const safeJson = async (res) => {
 const apiGetFirstOk = async (paths = []) => {
   for (const path of paths) {
     try {
-      const url = `${API_BASE_URL}${path}`;
+      const url = getApiUrl(path.replace(/^\/api(?=\/)/, ''));
       const res = await fetch(url, { method: 'GET', headers: buildAuthHeaders() });
       const data = await safeJson(res);
       if (res.ok) return data;
@@ -329,7 +324,7 @@ const resolveCiudadFromAny = async (maybeIdOrName) => {
 const apiGetAsignacionCargoCliente = async (idRegistroPersonal) => {
   if (!idRegistroPersonal) return null;
 
-const url = `${API_BASE_URL}/api/asignacion-cargo-cliente/${idRegistroPersonal}`;
+const url = getApiUrl(`/asignacion-cargo-cliente/${idRegistroPersonal}`);
   const res = await fetch(url, {
     method: 'GET',
     headers: buildAuthHeaders(),
@@ -349,7 +344,7 @@ const url = `${API_BASE_URL}/api/asignacion-cargo-cliente/${idRegistroPersonal}`
 
 // ✅ POST Upsert Contratación Básica
 const apiUpsertContratacionBasica = async (body) => {
-  const url = `${API_BASE_URL}/api/contratacion-basica`;
+  const url = getApiUrl("/contratacion-basica");
   const res = await fetch(url, {
     method: 'POST',
     headers: buildAuthHeaders(),
@@ -370,7 +365,7 @@ const apiUpsertContratacionBasica = async (body) => {
 const apiGetContratacionBasicaByRegistroPersonal = async (idRegistroPersonal) => {
   if (!idRegistroPersonal) return null;
 
-const url = `${API_BASE_URL}/api/contratacion-basica/registro-personal/${idRegistroPersonal}`;
+const url = getApiUrl(`/contratacion-basica/registro-personal/${idRegistroPersonal}`);
   const res = await fetch(url, {
     method: 'GET',
     headers: buildAuthHeaders(),
@@ -1530,11 +1525,10 @@ const ContratacionView = () => {
     }
     let cancelado = false;
     // Una sola petición para todas las RQ activas, sin duplicar /api.
-    const base = API_BASE_URL.endsWith('/api') ? API_BASE_URL : `${API_BASE_URL}/api`;
     const consultar = async () => {
       try {
         const res = await fetch(
-          `${base}/seleccion/rq/candidatos/empresas-contratantes`,
+          getApiUrl("/seleccion/rq/candidatos/empresas-contratantes"),
           { headers: buildAuthHeaders() }
         );
         if (!res.ok) {
@@ -1679,9 +1673,8 @@ const ContratacionView = () => {
 
   if (debeConsultarCiclo) {
     try {
-      const api = API_BASE_URL.endsWith('/api') ? API_BASE_URL : `${API_BASE_URL}/api`;
       const respuesta = await fetch(
-        `${api}/aspirante_detalle/${encodeURIComponent(String(idReg))}/ciclos`,
+        getApiUrl(`/aspirante_detalle/${encodeURIComponent(String(idReg))}/ciclos`),
         { method: 'GET', headers: buildAuthHeaders() }
       );
 
@@ -2241,9 +2234,8 @@ const currentIdsKey = currentItems
       // Validar el ciclo en el servidor antes de generar cualquier PDF.
       const idReg = getIdRegistroPersonal(aspirante);
       if (!idReg) throw new Error("No se pudo identificar al trabajador.");
-      const api = API_BASE_URL.endsWith('/api') ? API_BASE_URL : `${API_BASE_URL}/api`;
       const respuesta = await fetch(
-        `${api}/aspirante_detalle/${encodeURIComponent(String(idReg))}/ciclos`,
+        getApiUrl(`/aspirante_detalle/${encodeURIComponent(String(idReg))}/ciclos`),
         { method: 'GET', headers: buildAuthHeaders() }
       );
       if (!respuesta.ok) throw new Error("No fue posible verificar el ciclo laboral. Intenta nuevamente.");

@@ -19,21 +19,10 @@ import DocumentUploadModal from '@/components/modals/DocumentUploadModal';
 import { getAspirantePorCiclos } from '@/services/detalle_aspirante';
 import { getEstadoInfo } from '@/utils/statusUtils';
 import { cn } from '@/lib/utils';
+import { getApiUrl } from '../configFiles/api';
 
-// QA: misma configuración de API utilizada en Contratación.
-// Estas consultas son exclusivamente de lectura.
-const API_BASE_URL = (
-  import.meta?.env?.VITE_API_BASE_URL ||
-  import.meta?.env?.VITE_API_URL ||
-  (window.location.hostname === 'localhost'
-    ? 'http://localhost:8000'
-    : 'https://api.laperfeccion.app')
-).replace(/\/+$/, '');
-
-const API_PREFIX = API_BASE_URL.endsWith('/api')
-  ? API_BASE_URL
-  : `${API_BASE_URL}/api`;
-
+// Usar la misma configuración central de API que Contratación.
+// Esta consulta es exclusivamente de lectura.
 const buildAuthHeaders = () => {
   const token =
     localStorage.getItem('access_token') ||
@@ -517,7 +506,7 @@ const ArchivosView = () => {
     const consultarEmpresasRQ = async () => {
       try {
         const respuesta = await fetch(
-          `${API_PREFIX}/seleccion/rq/candidatos/empresas-contratantes`,
+          getApiUrl("/seleccion/rq/candidatos/empresas-contratantes"),
           { method: 'GET', headers: buildAuthHeaders() }
         );
         if (!respuesta.ok) {
