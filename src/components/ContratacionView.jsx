@@ -1169,9 +1169,24 @@ const ContratacionView = () => {
         }
 
       const payload = { IdRegistroPersonal: Number(idReg) };
-      const resp = await MarcarContratadoProceso(payload);
+      let resp;
+      try {
+        resp = await MarcarContratadoProceso(payload);
+      } catch (error) {
+        // El servidor es la autoridad; puede haber asignación manual de empresa
+        // desde BD después de que se cargó el listado.
+        resp = error?.response;
+        if (!resp) {
+          toast({
+            title: 'No fue posible confirmar la contratación',
+            description: 'Actualice el listado para comprobar el estado antes de intentar nuevamente.',
+            variant: 'destructive',
+          });
+          return;
+        }
+      }
 
-      if (resp.status === 200) {
+      if (resp?.status === 200) {
         setEstadoVisualMap((prev) => ({ ...prev, [idReg]: 'C' }));
 
         toast({
@@ -1182,7 +1197,10 @@ const ContratacionView = () => {
         // refresca tabla desde backend
         if (typeof loadAspirantes === 'function') loadAspirantes();
       } else {
-        const detalle = resp?.data?.detail;
+        const respuestaError = resp?.data ?? (
+          typeof resp?.json === 'function' ? await resp.json().catch(() => null) : null
+        );
+        const detalle = respuestaError?.detail;
         const faltantes = Array.isArray(detalle?.documentosFaltantes)
           ? detalle.documentosFaltantes
           : [];
@@ -1199,7 +1217,9 @@ const ContratacionView = () => {
           });
         } else {
           toast({
-            title: '❌ Error al actualizar',
+            title: /empresa contratante/i.test(descripcion)
+              ? 'Empresa contratante pendiente'
+              : '❌ Error al actualizar',
             description: descripcion,
             variant: 'destructive',
           });
