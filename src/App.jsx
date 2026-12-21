@@ -36,6 +36,7 @@ import AspiranteView from "@/components/AspiranteView";
 import ContratacionView from "@/components/ContratacionView";
 import SeleccionView from "@/components/SeleccionView";
 import SeleccionRQView from "@/pages/SeleccionRQView";
+import GestionCargosView from "@/pages/GestionCargosView";
 import SeguimientoView from "@/components/SeguimientoView";
 import RelacionesLaboralesView from "@/components/RelacionesLaboralesView";
 import ArchivosView from "@/components/ArchivosView";
@@ -195,6 +196,25 @@ const SeleccionRestrictedRoute = ({ children }) => {
     return <Navigate to="/" replace />;
   }
 
+  return children;
+};
+
+
+const GestionCargosRoute = ({ children }) => {
+  const { user } = useAuth();
+  if (!user) return <Navigate to="/login" replace />;
+
+  const allowedRoles = [
+    "Administrador",
+    "Selección",
+    "Super Administrador",
+    "Talento Humano",
+    "Desarrollador",
+  ];
+  const role = String(user?.role || "").trim();
+  if (!allowedRoles.includes(role)) {
+    return <Navigate to="/" replace />;
+  }
   return children;
 };
 
@@ -445,6 +465,15 @@ function App() {
               <SeleccionRestrictedRoute>
                 <IndicadoresSeleccionView />
               </SeleccionRestrictedRoute>
+            }
+          />
+
+          <Route
+            path="gestion-cargos"
+            element={
+              <GestionCargosRoute>
+                <GestionCargosView />
+              </GestionCargosRoute>
             }
           />
 

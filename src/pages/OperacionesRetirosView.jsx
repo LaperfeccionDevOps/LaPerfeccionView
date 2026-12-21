@@ -3926,7 +3926,7 @@ const OperacionesRetirosView = () => {
                           </p>
 
                           <p className="mt-1 break-words text-sm text-gray-600">
-                            Cargo: {obtenerCargo(trabajador)}
+                            Cargo: {String(obtenerCargo(trabajador)).toUpperCase()}
                           </p>
 
                           {trabajadorContratado && (
@@ -4100,7 +4100,7 @@ const OperacionesRetirosView = () => {
                             : "Escribe para buscar y seleccionar un cliente..."
                         }
                         disabled={loadingClientes}
-                        className="min-h-12 bg-white pl-9 pr-10 text-gray-900"
+                        className="min-h-12 bg-white pl-9 pr-10 text-gray-900 uppercase"
                       />
 
                       <button
@@ -4147,7 +4147,7 @@ const OperacionesRetirosView = () => {
                                       : "text-gray-700 hover:bg-gray-50"
                                   )}
                                 >
-                                  {cliente.NombreCliente}
+                                  {String(cliente.NombreCliente || "").toUpperCase()}
                                 </button>
                               );
                             })
@@ -4688,7 +4688,7 @@ const OperacionesRetirosView = () => {
                               Cliente:
                             </span>
                             <p className="mt-1 text-blue-800">
-                              {formulario.clienteNombre || "—"}
+                              {String(formulario.clienteNombre || "—").toUpperCase()}
                             </p>
                           </div>
                           <div>
@@ -4782,7 +4782,7 @@ const OperacionesRetirosView = () => {
 
                               {contextoPerfilesRQ?.NombreCargo && (
                                 <p className="mt-2 text-xs text-slate-600">
-                                  Cargo del reemplazo: {contextoPerfilesRQ.NombreCargo}
+                                  Cargo del reemplazo: {String(contextoPerfilesRQ.NombreCargo).toUpperCase()}
                                 </p>
                               )}
                               {!loadingPerfilesRQ && errorPerfilesRQ && (

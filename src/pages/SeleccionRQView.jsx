@@ -1112,18 +1112,15 @@ const SeleccionRQView = () => {
                       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                         <Dato titulo="Empresa contratante" valor={empresaContratanteRQ(rq)} />
                         <Dato titulo="Solicitante" valor={rq.NombreLider} />
-                        <Dato titulo="Turno" valor={rq.Turno} />
                         <Dato titulo="Tipo de contrato" valor={rq.TipoContrato} />
-                        <Dato
-                          titulo="Cargo aprobado planta"
-                          valor={
-                            rq.CargoAprobadoPlanta === true
-                              ? "Sí"
-                              : rq.CargoAprobadoPlanta === false
-                              ? "No"
-                              : "No registrado"
-                          }
-                        />
+                        {normalizarBusqueda(rq.TipoContrato).replace(/[_-]+/g, " ").includes("termino fijo") && (
+                          <Dato
+                            titulo="Duración del contrato"
+                            valor={Number(rq.DuracionContratoMeses) > 0
+                              ? `${rq.DuracionContratoMeses} ${Number(rq.DuracionContratoMeses) === 1 ? "mes" : "meses"}`
+                              : "No registrado"}
+                          />
+                        )}
                         <Dato titulo="Motivo de vacante" valor={rq.MotivoVacante} />
                         <Dato
                           titulo="Fecha envío Operaciones"
@@ -1165,11 +1162,7 @@ const SeleccionRQView = () => {
                         </div>
                       )}
 
-                      <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                        <BloqueTexto
-                          titulo="Observación general"
-                          valor={rq.Observacion}
-                        />
+                      <div className="mt-4">
                         <BloqueTexto
                           titulo="Observaciones del cliente"
                           valor={rq.ObservacionCliente}

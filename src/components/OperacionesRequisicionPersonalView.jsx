@@ -23,7 +23,6 @@ const FORMULARIO_INICIAL = {
   idCliente: "",
   idCargo: "",
   idPerfilRQ: "",
-  cargoAprobadoPlanta: "",
   idCiudad: "",
   ciudadOtro: "",
   idTipoContrato: "",
@@ -141,6 +140,20 @@ const normalizarTextoBusqueda = (valor = "") =>
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .trim();
+
+const obtenerNombreCargoRQ = (cargo) =>
+  String(obtenerValor(cargo, [
+    "NombreCargo", "Nombre", "nombreCargo", "nombre",
+  ])).toUpperCase();
+
+// Exclusivo de esta pantalla de PERSONAL_NUEVO. No se altera el catálogo
+// general ni las relaciones de cargos/perfiles de Retiros.
+const cargoPermitidoPersonalNuevo = (cargo) => {
+  const nombre = normalizarTextoBusqueda(obtenerNombreCargoRQ(cargo))
+    .replace(/\s+/g, " ")
+    .replace(/\s*\(\s*a\s*\)/g, "(a)");
+  return nombre !== "operario(a) aseo obra" && nombre !== "operario aseo obra";
+};
 
 const obtenerIdCargoRQ = (cargo) =>
   String(obtenerValor(cargo, ["IdCargo", "idCargo", "IDCARGO", "id", "value"]));
@@ -495,7 +508,7 @@ const OperacionesRequisicionPersonalView = () => {
         cargos: normalizarLista(fuente, [
           "Cargos",
           "cargos",
-        ]),
+        ]).filter(cargoPermitidoPersonalNuevo),
         perfiles: normalizarLista(fuente, [
           "PerfilesRQ",
           "Perfiles",
@@ -512,9 +525,8 @@ const OperacionesRequisicionPersonalView = () => {
           "TiposContratos",
         ]),
         motivosVacante: normalizarLista(fuente, [
-          "MotivosVacante",
-          "motivosVacante",
-          "MotivosVacanteRQ",
+          "MotivosVacantePersonalNuevo",
+          "motivosVacantePersonalNuevo",
         ]),
         empresasContratantes: normalizarLista(fuente, [
           "EmpresasContratantes",
@@ -645,10 +657,6 @@ const OperacionesRequisicionPersonalView = () => {
       return "Debes seleccionar un perfil habilitado para el cargo solicitado.";
     }
 
-    if (!String(datos.cargoAprobadoPlanta || "").trim()) {
-      return "Debes indicar si el cargo está aprobado en planta.";
-    }
-
     if (!datos.idCiudad) {
       return "Debes seleccionar la ciudad.";
     }
@@ -670,12 +678,17 @@ const OperacionesRequisicionPersonalView = () => {
       return "Debes seleccionar el tipo de contrato.";
     }
 
-    if (String(datos.idTipoContrato) === "2" && !["2", "4", "6", "12"].includes(String(datos.duracionContratoMeses))) {
+    if (String(datos.idTipoContrato) === "2" && !["4", "6", "12"].includes(String(datos.duracionContratoMeses))) {
       return "Debes seleccionar la duración del contrato.";
     }
 
-    if (!datos.idMotivoVacanteRQ) {
-      return "Debes seleccionar el motivo de la vacante.";
+    const motivoValido = catalogos.motivosVacante.some(
+      (motivo) =>
+        String(obtenerValor(motivo, ["IdMotivoVacanteRQ", "idMotivoVacanteRQ"])) ===
+        String(datos.idMotivoVacanteRQ || "")
+    );
+    if (!datos.idMotivoVacanteRQ || !motivoValido) {
+      return "Debes seleccionar un motivo habilitado para personal nuevo.";
     }
 
     const cantidad = Number(datos.cantidadSolicitada);
@@ -729,10 +742,6 @@ const OperacionesRequisicionPersonalView = () => {
       body.append("IdCliente", datosFormulario.idCliente);
       body.append("IdCargo", datosFormulario.idCargo);
       body.append("IdPerfilRQ", datosFormulario.idPerfilRQ);
-      body.append(
-        "CargoAprobadoPlanta",
-        datosFormulario.cargoAprobadoPlanta
-      );
       if (datosFormulario.idCiudad === CIUDAD_OTRO) {
         body.append("CiudadOtra", datosFormulario.ciudadOtro.trim());
       } else {
@@ -952,18 +961,19 @@ const OperacionesRequisicionPersonalView = () => {
                         actualizarCampo("idCliente", String(valor || ""));
                       }}
                       opciones={catalogos.clientes}
+                      limiteOpciones={null}
                       obtenerId={(cliente) =>
                         obtenerValor(cliente, ["IdCliente", "idCliente", "IDCLIENTE", "id", "value"])
                       }
                       obtenerTexto={(cliente) =>
-                        obtenerValor(cliente, [
+                        String(obtenerValor(cliente, [
                           "NombreCliente",
                           "Nombre",
                           "nombreCliente",
                           "nombre",
-                        ])
+                        ])).toUpperCase()
                       }
-                      placeholder="Escribe el nombre del cliente..."
+                      placeholder="ESCRIBE EL NOMBRE DEL CLIENTE..."
                       required
                     />
 
@@ -978,20 +988,13 @@ const OperacionesRequisicionPersonalView = () => {
                       opciones={cargosDisponibles}
                       limiteOpciones={null}
                       obtenerId={obtenerIdCargoRQ}
-                      obtenerTexto={(cargo) =>
-                        obtenerValor(cargo, [
-                          "NombreCargo",
-                          "Nombre",
-                          "nombreCargo",
-                          "nombre",
-                        ])
-                      }
+                      obtenerTexto={obtenerNombreCargoRQ}
                       placeholder={
                         formulario.idPerfilRQ
                           ? cargosDisponibles.length
                             ? "Busca un cargo asociado al perfil..."
                             : "Sin cargos asociados al perfil"
-                          : "Escribe el nombre del cargo..."
+                          : "ESCRIBE EL NOMBRE DEL CARGO..."
                       }
                       required
                     />
@@ -1078,25 +1081,6 @@ const OperacionesRequisicionPersonalView = () => {
                       }
                       required
                     />
-
-                    <CampoSelect
-                      id="rq-aprobado-planta"
-                      label="¿Cargo aprobado en planta?"
-                      value={formulario.cargoAprobadoPlanta}
-                      onChange={(valor) =>
-                        actualizarCampo(
-                          "cargoAprobadoPlanta",
-                          valor
-                        )
-                      }
-                      required
-                    >
-                      <option value="">
-                        Selecciona una opción
-                      </option>
-                      <option value="true">Sí</option>
-                      <option value="false">No</option>
-                    </CampoSelect>
 
                     <div className="min-w-0">
                       <CampoSelect
@@ -1193,7 +1177,7 @@ const OperacionesRequisicionPersonalView = () => {
                         value={formulario.duracionContratoMeses}
                         onChange={(valor) => actualizarCampo("duracionContratoMeses", valor)} required>
                         <option value="">Selecciona la duración</option>
-                        {[2, 4, 6, 12].map((meses) => <option key={meses} value={String(meses)}>{meses} MESES</option>)}
+                        {[4, 6, 12].map((meses) => <option key={meses} value={String(meses)}>{meses} MESES</option>)}
                       </CampoSelect>
                     )}
                     <CampoSelect

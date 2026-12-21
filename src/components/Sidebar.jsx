@@ -192,6 +192,11 @@ const Sidebar = ({
               label: "Indicadores",
               roles: ["Administrador", "Selección"],
             },
+            {
+              to: "/gestion-cargos",
+              label: "Gestión de cargos",
+              roles: ["Administrador", "Selección", "Desarrollador"],
+            },
           ],
         },
         {
@@ -397,6 +402,10 @@ const Sidebar = ({
               to: "/indicadores-seleccion",
               label: "Indicadores",
             },
+            {
+              to: "/gestion-cargos",
+              label: "Gestión de cargos",
+            },
           ],
         },
         {
@@ -531,6 +540,10 @@ const Sidebar = ({
             {
               to: "/indicadores-seleccion",
               label: "Indicadores",
+            },
+            {
+              to: "/gestion-cargos",
+              label: "Gestión de cargos",
             },
           ],
         },

@@ -65,7 +65,6 @@ import { cn, generarReferenciaLaboralHTML, generarEntrevistaHTML, descargarDocum
 import { DescargarDocumentoPdf } from '../../services/descargarDocumento';
 import { getAsignacionCargoCliente } from '../../services/asignacionCargoClienteServiceApi';
 import { listarClientes as listarClientesApi, crearCliente as crearClienteApi } from '../../services/clientesServiceApi';
-import { crearCargo as crearCargoApi } from '../../services/cargosServiceApi';
 import { GetObservacionesExperienciaLaboral, GetContextoLaboralSeleccion, GuardarContextoLaboralSeleccion } from "../../services/experiencia_laboral";
 
 
@@ -648,10 +647,6 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
   const [nuevoClienteNombre, setNuevoClienteNombre] = useState('');
   const [creandoCliente, setCreandoCliente] = useState(false);
 
-  // Cargos: creación dinámica desde Selección.
-  const [crearCargoOpen, setCrearCargoOpen] = useState(false);
-  const [nuevoCargoNombre, setNuevoCargoNombre] = useState('');
-  const [creandoCargo, setCreandoCargo] = useState(false);
 
   const cargarClientes = async () => {
     try {
@@ -972,7 +967,7 @@ const AspiranteDetailModal = ({ isOpen, onClose, aspirante, onSave }) => {
           }
           if (!vigente) return;
           ds0 = { ...ds0, IdVinculacionLaboral: ds0.IdVinculacionLaboral ?? null, TipoCargo: String(ds0.TipoCargo ?? ''), FechaProceso: ds0.FechaProceso || new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date()).filter(p => p.type !== 'literal').sort((a,b) => ['year','month','day'].indexOf(a.type)-['year','month','day'].indexOf(b.type)).map(p => p.value).join('-') };
-          datosPersonalesGuardados.current = { id: String(fila?.IdRegistroPersonal ?? aspirante.id), antecedentes: String(ds0.AntecedentesMedicos ?? '').trim(), respuesta: ds0.HaTrabajadoAntesEnLaEmpresa, tipo: ds0.TipoCargo, ciclo: ds0.IdVinculacionLaboral };
+          datosPersonalesGuardados.current = { id: String(fila?.IdRegistroPersonal ?? aspirante.id), antecedentes: String(ds0.AntecedentesMedicos ?? '').trim(), medicamentos: String(ds0.Medicamentos ?? '').trim(), respuesta: ds0.HaTrabajadoAntesEnLaEmpresa, tipo: ds0.TipoCargo, ciclo: ds0.IdVinculacionLaboral };
 
           const usarSeparacionCiclos = esReintegroActual;
 
@@ -2469,89 +2464,6 @@ console.log('campos completos:', campos);
   }
 };
 
-  const handleCrearCargo = async () => {
-    const nombre = nuevoCargoNombre.trim().replace(/\s+/g, ' ');
-
-    if (!nombre) {
-      toast({
-        title: 'Campo requerido',
-        description: 'Debe escribir el nombre del cargo.',
-        className: 'bg-white border-2 border-red-500 text-slate-900 shadow-xl',
-      });
-      return;
-    }
-
-    setCreandoCargo(true);
-
-    try {
-      const nuevo = await crearCargoApi({
-        NombreCargo: nombre,
-        UsuarioActualizacion: localStorage.getItem('usuario') || 'TALENTO_SELECCION',
-      });
-
-      const cargoCreado = {
-        IdCargo: Number(nuevo.IdCargo),
-        NombreCargo: String(nuevo.NombreCargo || nombre).trim(),
-        IdTipoCargo: nuevo.IdTipoCargo ?? null,
-        Activo: nuevo.Activo ?? true,
-        UsuarioActualizacion: nuevo.UsuarioActualizacion ?? null,
-      };
-
-      // Actualiza el catálogo local y conserva el orden alfabético.
-      setListaCargo((prev) => {
-        const actuales = Array.isArray(prev) ? prev : [];
-        const sinDuplicar = actuales.filter(
-          (cargo) => Number(cargo.IdCargo) !== cargoCreado.IdCargo
-        );
-
-        return [...sinDuplicar, cargoCreado].sort((a, b) =>
-          String(a?.NombreCargo || '').localeCompare(
-            String(b?.NombreCargo || ''),
-            'es',
-            { sensitivity: 'base' }
-          )
-        );
-      });
-
-      // Deja seleccionado automáticamente el cargo recién creado.
-      setFormData((prev) => ({
-        ...prev,
-        asignacionCargo: {
-          ...(prev.asignacionCargo || {}),
-          IdCargo: cargoCreado.IdCargo,
-        },
-      }));
-
-      setNuevoCargoNombre('');
-      setCrearCargoOpen(false);
-
-      toast({
-        title: 'Cargo creado',
-        description: `El cargo ${cargoCreado.NombreCargo} fue creado y seleccionado.`,
-        className: 'bg-white border-2 border-emerald-500 text-slate-900 shadow-xl',
-      });
-    } catch (error) {
-      const esDuplicado = error?.status === 409;
-
-      toast({
-        title: esDuplicado
-          ? 'Cargo existente'
-          : 'No fue posible crear el cargo',
-        description:
-          error?.detail ||
-          error?.message ||
-          'Intente nuevamente.',
-        className: esDuplicado
-          ? 'bg-white border-2 border-amber-500 text-slate-900 shadow-xl'
-          : 'bg-white border-2 border-red-500 text-slate-900 shadow-xl',
-      });
-
-      // En duplicado NO se cierra el modal para permitir corregir el nombre.
-    } finally {
-      setCreandoCargo(false);
-    }
-  };
-
   const [clienteQuery, setClienteQuery] = useState('');
   const clientesFiltrados = listaClientes.filter((c) =>
     c.name.toLowerCase().includes(clienteQuery.toLowerCase().trim())
@@ -3547,7 +3459,7 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
         const guardado = await response.json();
         const responseDatosSeleccion = await ActualizarDatosSeleccion(formData.IdRegistroPersonal, payloadDatosSeleccion);
         if (!responseDatosSeleccion.ok) throw new Error(await mensajeError(responseDatosSeleccion));
-        datosPersonalesGuardados.current = { id: String(formData.IdRegistroPersonal), antecedentes: guardado.AntecedentesMedicos.trim(), respuesta: guardado.HaTrabajadoAntesEnLaEmpresa, tipo: String(guardado.TipoCargo), ciclo: guardado.IdVinculacionLaboral };
+        datosPersonalesGuardados.current = { id: String(formData.IdRegistroPersonal), antecedentes: guardado.AntecedentesMedicos.trim(), medicamentos: String(guardado.Medicamentos ?? payload.Medicamentos ?? '').trim(), respuesta: guardado.HaTrabajadoAntesEnLaEmpresa, tipo: String(guardado.TipoCargo), ciclo: guardado.IdVinculacionLaboral };
         setFormData(prev => ({ ...prev, datosSeleccion: { ...prev.datosSeleccion, FechaProceso: guardado.FechaProceso, IdVinculacionLaboral: guardado.IdVinculacionLaboral } }));
         alert('Datos de selección guardados correctamente.');
       } catch (error) {
@@ -3649,14 +3561,16 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
   const validarDatosPersonalesEntrevista = (exigirGuardado = true) => {
     const ds = formData?.datosSeleccion || {};
     const antecedentes = String(ds.AntecedentesMedicos ?? '').trim();
+    const medicamentos = String(ds.Medicamentos ?? '').trim();
     const respuesta = ds.HaTrabajadoAntesEnLaEmpresa;
     const faltantes = [];
     if (ds.errorConsulta || (exigirGuardado && (ds.IdVinculacionLaboral ?? null) !== (formData.IdVinculacionLaboral ?? null))) { alert('Vuelva a abrir el candidato antes de guardar.'); return false; }
     if (!['5', '6'].includes(String(ds.TipoCargo))) faltantes.push(['Tipo de cargo', 'seleccion-tipo-cargo']);
     if (!antecedentes) faltantes.push(['Antecedentes médicos', 'seleccion-antecedentes-medicos']);
+    if (!medicamentos) faltantes.push(['Medicamentos', 'seleccion-medicamentos']);
     if (typeof respuesta !== 'boolean') faltantes.push(['¿Ha trabajado antes en la empresa?', 'seleccion-trabajado-empresa']);
     const guardado = datosPersonalesGuardados.current;
-    if (faltantes.length || (exigirGuardado && (!guardado || guardado.id !== String(formData.IdRegistroPersonal) || guardado.antecedentes !== antecedentes || guardado.respuesta !== respuesta || guardado.tipo !== String(ds.TipoCargo) || (guardado.ciclo ?? null) !== (ds.IdVinculacionLaboral ?? null)))) {
+    if (faltantes.length || (exigirGuardado && (!guardado || guardado.id !== String(formData.IdRegistroPersonal) || guardado.antecedentes !== antecedentes || guardado.medicamentos !== medicamentos || guardado.respuesta !== respuesta || guardado.tipo !== String(ds.TipoCargo) || (guardado.ciclo ?? null) !== (ds.IdVinculacionLaboral ?? null)))) {
       setAlertaContexto({ titulo: 'Datos personales obligatorios', mensaje: faltantes.length ? 'Falta diligenciar: ' + faltantes.map(f => f[0]).join('; ') + '. Luego pulse Actualizar registro.' : 'Guarde los datos personales mediante Actualizar registro antes de continuar.', exito: false, tab: 'personal', campo: faltantes[0]?.[1] || 'seleccion-antecedentes-medicos' });
       return false;
     }
@@ -4323,8 +4237,8 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                                  <Input id="seleccion-antecedentes-medicos" value={formData.datosSeleccion?.AntecedentesMedicos || ''} onChange={(e) => handleInputChange('datosSeleccion', 'AntecedentesMedicos', e.target.value)} />
                               </div>
                               <div className="space-y-2">
-                                 <Label>Medicamentos</Label>
-                                 <Input value={formData.datosSeleccion?.Medicamentos || ''} onChange={(e) => handleInputChange('datosSeleccion', 'Medicamentos', e.target.value)} />
+                                 <Label htmlFor="seleccion-medicamentos">Medicamentos <span className="text-red-600">*</span></Label>
+                                 <Input id="seleccion-medicamentos" required aria-required="true" placeholder="Si no consume, escriba NO" value={formData.datosSeleccion?.Medicamentos || ''} onChange={(e) => handleInputChange('datosSeleccion', 'Medicamentos', e.target.value)} />
                               </div>
                               <div className="space-y-2">
                                  <Label>Fecha de proceso</Label>
@@ -4539,6 +4453,8 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                         <Label className="text-sm font-semibold text-gray-700 mb-2 block">
                            Contexto del núcleo familiar <span className="text-red-600">*</span>
                         </Label>
+                        <p className="text-xs font-semibold text-emerald-700 mb-1">Campo exclusivo para Selección</p>
+                        <p className="text-xs text-gray-600 mb-2">Campo obligatorio para la entrevista de Selección.</p>
 
                         <Textarea
                            className="min-h-[120px] resize-y"
@@ -4665,6 +4581,8 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                              
                               <div className="space-y-2 md:col-span-2">
                                  <Label>Descripción formación / especialidad <span className="text-red-600">*</span></Label>
+                                 <p className="text-xs font-semibold text-emerald-700">Campo exclusivo para Selección</p>
+                                 <p className="text-xs text-gray-600">Campo obligatorio para la entrevista de Selección.</p>
                                  <Textarea
                                     value={academico.texto}
                                     disabled={academico.cargando || guardandoAcademico || academico.error}
@@ -4828,7 +4746,9 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                                 )}
                               </div>
                               <div className="mt-1 text-sm text-gray-600">
-                                 Validación {indexValidacionExperiencia} Contacto {nombreContacto}
+                                 {isAddingRefLab && selectedRefLabIdx != null
+                                   ? `Validación ${selectedRefLabIdx + 1} · ${String(formData.experienciaLaboral?.[selectedRefLabIdx]?.Compania || '').trim().toUpperCase() || 'EMPRESA NO REGISTRADA'}`
+                                   : 'Validación de referencias'}
                               </div>
                           </div>
                           {/* Recuperación de adjuntos sin volver a validar la experiencia. */}
@@ -5120,6 +5040,18 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                                     <Button size="sm" variant="ghost" onClick={cancelarRefLaboral}>Cancelar</Button>
                                     <Button size="sm" onClick={addRefLaboral}>Guardar</Button>
                                  </div>
+                          <div className="mt-4 rounded-lg border border-emerald-200 bg-white p-3 space-y-2">
+                            <p className="text-xs font-semibold text-emerald-700">Campo exclusivo para Selección</p>
+                            <label htmlFor="concepto-final-referencias" className="block font-semibold text-sm">Concepto final de las referencias <span className="text-red-600">*</span></label>
+                            <p className="text-xs text-gray-600">Campo obligatorio para la entrevista de Selección. Revise la información de Referenciación antes de diligenciarlo.</p>
+                            <textarea id="concepto-final-referencias" aria-required="true" placeholder="Ingrese el concepto final de las referencias..." className="w-full rounded-md border border-gray-300 p-2 text-sm" rows={2}
+                              value={laboral.texto} disabled={laboral.cargando || guardandoLaboral || laboral.error || (laboral.ciclo ?? null) !== (formData.IdVinculacionLaboral ?? null)}
+                              onChange={e => setLaboral(prev => ({ ...prev, texto: e.target.value }))} />
+                            {!laboral.cargando && laboral.error && <p className="text-sm text-red-600">No fue posible consultar las referencias. Vuelva a abrir el candidato.</p>}
+                            <Button size="sm" type="button" onClick={guardarContextoLaboral} disabled={laboral.cargando || guardandoLaboral || laboral.error || (laboral.ciclo ?? null) !== (formData.IdVinculacionLaboral ?? null)}>
+                              {guardandoLaboral ? 'Guardando...' : 'Guardar concepto final'}
+                            </Button>
+                          </div>
                            </div>
                               )}
 
@@ -5346,16 +5278,23 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                             </table>
                           </div>
 
-                          <div className="mt-4 rounded-lg border border-gray-200 p-4 space-y-3">
-                            <label className="block font-semibold text-sm">Concepto final de las referencias <span className="text-red-600">*</span></label>
-                            <textarea className="w-full rounded-md border border-gray-300 p-3 text-sm" rows={4}
+                          {/* Sin experiencia laboral: conservar acceso al concepto obligatorio. */}
+                          {!isAddingRefLab && formData.experienciaLaboral.length === 0 && (
+                            <>
+                          <div className="mt-4 rounded-lg border border-emerald-200 bg-white p-3 space-y-2">
+                            <p className="text-xs font-semibold text-emerald-700">Campo exclusivo para Selección</p>
+                            <label htmlFor="concepto-final-referencias" className="block font-semibold text-sm">Concepto final de las referencias <span className="text-red-600">*</span></label>
+                            <p className="text-xs text-gray-600">Campo obligatorio para la entrevista de Selección. Revise la información de Referenciación antes de diligenciarlo.</p>
+                            <textarea id="concepto-final-referencias" aria-required="true" placeholder="Ingrese el concepto final de las referencias..." className="w-full rounded-md border border-gray-300 p-2 text-sm" rows={2}
                               value={laboral.texto} disabled={laboral.cargando || guardandoLaboral || laboral.error || (laboral.ciclo ?? null) !== (formData.IdVinculacionLaboral ?? null)}
                               onChange={e => setLaboral(prev => ({ ...prev, texto: e.target.value }))} />
                             {!laboral.cargando && laboral.error && <p className="text-sm text-red-600">No fue posible consultar las referencias. Vuelva a abrir el candidato.</p>}
-                            <Button type="button" onClick={guardarContextoLaboral} disabled={laboral.cargando || guardandoLaboral || laboral.error || (laboral.ciclo ?? null) !== (formData.IdVinculacionLaboral ?? null)}>
+                            <Button size="sm" type="button" onClick={guardarContextoLaboral} disabled={laboral.cargando || guardandoLaboral || laboral.error || (laboral.ciclo ?? null) !== (formData.IdVinculacionLaboral ?? null)}>
                               {guardandoLaboral ? 'Guardando...' : 'Guardar concepto final'}
                             </Button>
                           </div>
+                            </>
+                          )}
                           {detalleCiclos?.esReintegroActual &&
                             Array.isArray(detalleCiclos?.historico?.experienciaLaboral) &&
                             detalleCiclos.historico.experienciaLaboral.length > 0 && (
@@ -6021,19 +5960,6 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
                                  <div className="space-y-2 min-w-0">
                                     <div className="flex items-center justify-between gap-2">
                                        <Label>Cargo</Label>
-                                       <Button
-                                          type="button"
-                                          variant="ghost"
-                                          size="sm"
-                                          className="h-7 px-2 text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50"
-                                          onClick={() => {
-                                             setNuevoCargoNombre('');
-                                             setCrearCargoOpen(true);
-                                          }}
-                                       >
-                                          <Plus className="h-4 w-4 mr-1" />
-                                          Crear cargo
-                                       </Button>
                                     </div>
 
                                     <Select
@@ -6495,66 +6421,6 @@ const soloNumeros = (valor) => valor.replace(/[^0-9]/g, '');
         </DialogHeader>
         <DialogFooter>
           <Button type="button" onClick={() => setAlertaEntrevistaObligatoria(false)} className="bg-emerald-600 font-semibold text-white hover:bg-emerald-700" style={{ color: "#ffffff" }}>Entendido</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-
-    {/* Modal Crear Cargo */}
-    <Dialog
-      open={crearCargoOpen}
-      onOpenChange={(open) => {
-        if (creandoCargo) return;
-        setCrearCargoOpen(open);
-        if (!open) setNuevoCargoNombre('');
-      }}
-    >
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Crear cargo</DialogTitle>
-          <DialogDescription>
-            Registre el nombre del nuevo cargo. Al crearlo quedará seleccionado automáticamente.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="space-y-2 py-2">
-          <Label htmlFor="nuevo-cargo-nombre">Nombre del cargo</Label>
-          <Input
-            id="nuevo-cargo-nombre"
-            value={nuevoCargoNombre}
-            onChange={(e) => setNuevoCargoNombre(e.target.value)}
-            placeholder="Ej: AUXILIAR ADMINISTRATIVO"
-            maxLength={150}
-            disabled={creandoCargo}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !creandoCargo) {
-                e.preventDefault();
-                handleCrearCargo();
-              }
-            }}
-          />
-        </div>
-
-        <DialogFooter className="gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={creandoCargo}
-            onClick={() => {
-              setCrearCargoOpen(false);
-              setNuevoCargoNombre('');
-            }}
-          >
-            Cancelar
-          </Button>
-
-          <Button
-            type="button"
-            className="bg-emerald-600 text-white hover:bg-emerald-700"
-            disabled={creandoCargo || !nuevoCargoNombre.trim()}
-            onClick={handleCrearCargo}
-          >
-            {creandoCargo ? 'Creando...' : 'Crear cargo'}
-          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
