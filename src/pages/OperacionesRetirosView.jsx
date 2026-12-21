@@ -3164,6 +3164,16 @@ const OperacionesRetirosView = () => {
         IdEstadoProceso: trabajadorBackend.IdEstadoProceso,
       };
 
+      // Al continuar un retiro se usa la empresa de su propia vinculación.
+      // Reemplazar el mapa evita conservar datos de una búsqueda anterior.
+      setEmpresasPorTrabajador({
+        [String(trabajadorBackend.IdRegistroPersonal)]: {
+          IdVinculacionLaboral: trabajadorBackend.IdVinculacionLaboral ?? null,
+          IdEmpresaContratante: trabajadorBackend.IdEmpresaContratante ?? null,
+          CodigoEmpresaContratante: trabajadorBackend.CodigoEmpresaContratante ?? null,
+          NombreEmpresaContratante: trabajadorBackend.NombreEmpresaContratante ?? null,
+        },
+      });
       setTrabajadorSeleccionado(trabajadorNormalizado);
       setTrabajadores([trabajadorNormalizado]);
       setSearchTerm(trabajadorBackend.NumeroIdentificacion || "");
@@ -4856,7 +4866,9 @@ const OperacionesRetirosView = () => {
                                 {empresasPorTrabajador[String(obtenerIdRegistroPersonal(trabajadorSeleccionado))]?.NombreEmpresaContratante || "No disponible"}
                               </div>
                               <p className="mt-1 text-xs text-gray-500">
-                                Se toma de la vinculación laboral activa. No se puede modificar.
+                                {retiroGuardado?.ModoContinuacion
+                                  ? "Se muestra la empresa de la vinculación asociada al retiro. No se puede modificar."
+                                  : "Se toma de la vinculación laboral activa. No se puede modificar."}
                               </p>
                             </div>
 
