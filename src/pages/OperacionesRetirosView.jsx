@@ -232,16 +232,15 @@ const ADJUNTOS_INICIALES = {
   fotoPlanillaNomina: [],
 };
 
-const TURNOS_RQ = ["ROTATIVO", "DIURNO"];
+const mayusculasRQ = (valor) => String(valor ?? "").toUpperCase();
 const RQ_INICIAL = {
   observacion: "",
   requiereReemplazo: "",
   idPerfilRQ: "",
+  idCiudad: "",
   ciudad: "",
-  turno: "",
   motivoVacante: "",
   idMotivoVacanteRQ: "",
-  cargoAprobadoPlanta: "",
   observacionCliente: "",
 };
 
@@ -1134,10 +1133,22 @@ const OperacionesRetirosView = () => {
   const [errorPerfilesRQ, setErrorPerfilesRQ] = useState("");
   const consultaPerfilesRQRef = useRef(0);
   const [motivosVacanteRQ, setMotivosVacanteRQ] = useState([]);
+  const [ciudadesRQ, setCiudadesRQ] = useState([]);
   const [loadingPerfilesRQ, setLoadingPerfilesRQ] = useState(false);
   const [guardandoRQ, setGuardandoRQ] = useState(false);
   const [enviandoRRLL, setEnviandoRRLL] = useState(false);
   const [rqGuardado, setRqGuardado] = useState(null);
+  const [enviandoSeleccionRQ, setEnviandoSeleccionRQ] = useState(false);
+  const rqEnviadaSeleccion = rqGuardado?.EnviadoSeleccion === true ||
+    String(rqGuardado?.EnviadoSeleccion).toLowerCase() === "true";
+  const rqRequiereReemplazo = rqGuardado?.RequiereReemplazo === true ||
+    String(rqGuardado?.RequiereReemplazo).toLowerCase() === "true";
+  // El estado técnico de Selección no controla las acciones del Paz y Salvo.
+  const estadoOperativoRQ = !rqGuardado?.IdRQOperaciones ? "" :
+    rqGuardado.EnviadoRRLL === true || String(rqGuardado.EnviadoRRLL).toLowerCase() === "true"
+      ? "ENVIADO_RRLL"
+      : String(retiroGuardado?.EstadoPazYSalvo || "").toUpperCase() === "CERRADO"
+        ? "LISTO_PARA_ENVIO" : "PENDIENTE_OPERACIONES";
   const [formularioRQ, setFormularioRQ] = useState({
     ...RQ_INICIAL,
   });
@@ -1965,6 +1976,8 @@ const OperacionesRetirosView = () => {
     setPerfilesRQ([]);
     setContextoPerfilesRQ(null);
     setErrorPerfilesRQ("");
+    setMotivosVacanteRQ([]);
+    setCiudadesRQ([]);
     setLoadingPerfilesRQ(false);
     setFormularioRQ({
       ...RQ_INICIAL,
@@ -3004,13 +3017,19 @@ const OperacionesRetirosView = () => {
     setFormularioRQ((actual) => {
       const siguiente = {
         ...actual,
-        [campo]: valor,
+        [campo]: ["observacion", "observacionCliente", "ciudad"].includes(campo)
+          ? mayusculasRQ(valor)
+          : valor,
       };
+
+      if (campo === "idCiudad") {
+        siguiente.ciudad = "";
+      }
 
       if (campo === "requiereReemplazo" && valor !== "SI") {
         siguiente.idPerfilRQ = "";
+        siguiente.idCiudad = "";
         siguiente.ciudad = "";
-        siguiente.turno = "";
         siguiente.observacionCliente = "";
       }
 
@@ -3028,6 +3047,8 @@ const OperacionesRetirosView = () => {
     setLoadingPerfilesRQ(true);
     setPerfilesRQ([]);
     setContextoPerfilesRQ(null);
+    setMotivosVacanteRQ([]);
+    setCiudadesRQ([]);
     setErrorPerfilesRQ("");
 
     try {
@@ -3042,8 +3063,8 @@ const OperacionesRetirosView = () => {
             `No fue posible consultar los perfiles RQ. Código HTTP: ${response.status}.`
         );
       }
-      if (!Array.isArray(data?.data) || !Object.prototype.hasOwnProperty.call(data, "IdCargo")) {
-        throw new Error("El catálogo no contiene el cargo del retiro. Verifica que el backend esté actualizado.");
+      if (!Array.isArray(data?.data) || !Object.prototype.hasOwnProperty.call(data, "IdCargo") || !data?.Precarga) {
+        throw new Error("No se recibió la precarga del trabajador. Verifica que el backend esté actualizado.");
       }
 
       const catalogosResponse = await fetch(
@@ -3051,8 +3072,8 @@ const OperacionesRetirosView = () => {
         { method: "GET", headers: construirHeaders() }
       );
       const catalogosData = await catalogosResponse.json().catch(() => null);
-      if (!catalogosResponse.ok) {
-        throw new Error(catalogosData?.detail || "No fue posible consultar motivos de vacante.");
+      if (!catalogosResponse.ok || !Array.isArray(catalogosData?.data?.Ciudades) || !Array.isArray(catalogosData?.data?.MotivosVacante)) {
+        throw new Error(catalogosData?.detail || "No fue posible consultar ciudades y motivos de vacante.");
       }
       // Evita reutilizar el catálogo de otro trabajador/retiro.
       if (numeroConsulta !== consultaPerfilesRQRef.current) return [];
@@ -3062,8 +3083,10 @@ const OperacionesRetirosView = () => {
         IdRetiroLaboral: String(idRetiroLaboral),
         IdCargo: data.IdCargo,
         NombreCargo: data.NombreCargo,
+        Precarga: data.Precarga,
       });
-      setMotivosVacanteRQ(catalogosData?.data?.MotivosVacante || []);
+      setCiudadesRQ(catalogosData.data.Ciudades);
+      setMotivosVacanteRQ(catalogosData.data.MotivosVacante);
       return lista;
     } catch (error) {
       if (numeroConsulta === consultaPerfilesRQRef.current) {
@@ -3386,7 +3409,7 @@ const OperacionesRetirosView = () => {
 
         setFormularioRQ({
           ...RQ_INICIAL,
-          observacion: rq.Observacion || "",
+          observacion: mayusculasRQ(rq.Observacion),
           requiereReemplazo:
             rq.RequiereReemplazo === true ||
             String(rq.RequiereReemplazo).toLowerCase() === "true"
@@ -3397,13 +3420,11 @@ const OperacionesRetirosView = () => {
             rq.IdPerfilRQ !== undefined
               ? String(rq.IdPerfilRQ)
               : "",
-          ciudad: rq.Ciudad || "",
-          turno: rq.Turno || "",
-          motivoVacante: rq.MotivoVacante || "",
+          idCiudad: rq.IdCiudad != null ? String(rq.IdCiudad) : (rq.Ciudad ? "OTRA" : ""),
+          ciudad: mayusculasRQ(rq.Ciudad),
+          motivoVacante: mayusculasRQ(rq.MotivoVacante),
           idMotivoVacanteRQ: rq.IdMotivoVacanteRQ != null ? String(rq.IdMotivoVacanteRQ) : "",
-          cargoAprobadoPlanta: rq.CargoAprobadoPlanta == null ? "" : (rq.CargoAprobadoPlanta ? "SI" : "NO"),
-          observacionCliente:
-            rq.ObservacionCliente || "",
+          observacionCliente: mayusculasRQ(rq.ObservacionCliente),
         });
       } else {
         setRqGuardado(null);
@@ -3484,6 +3505,34 @@ const OperacionesRetirosView = () => {
     }
   }, [retiroGuardado?.IdRetiroLaboral, retiroGuardado?.ModoContinuacion]);
 
+  // Solo completa campos vacíos al cargar la precarga o elegir SI.
+  // No reescribe datos guardados ni las correcciones manuales del responsable.
+  useEffect(() => {
+    if (formularioRQ.requiereReemplazo !== "SI" || rqGuardado ||
+        !contextoPerfilesRQ || contextoPerfilesRQ.IdRetiroLaboral !== String(retiroGuardado?.IdRetiroLaboral || "")) {
+      return;
+    }
+    const precarga = contextoPerfilesRQ.Precarga;
+    if (!precarga) return;
+    setFormularioRQ((actual) => {
+      if (actual.requiereReemplazo !== "SI") return actual;
+      const siguiente = { ...actual };
+      if (!actual.idPerfilRQ && precarga.IdPerfilRQ != null &&
+          perfilesRQ.some((p) => String(p.IdPerfilRQ) === String(precarga.IdPerfilRQ))) {
+        siguiente.idPerfilRQ = String(precarga.IdPerfilRQ);
+      }
+      const origen = precarga.CiudadTrabajo;
+      if (!actual.idCiudad && !actual.ciudad && origen?.NombreCiudad) {
+        const enCatalogo = origen.IdCiudad != null &&
+          ciudadesRQ.some((c) => String(c.IdCiudad) === String(origen.IdCiudad));
+        siguiente.idCiudad = enCatalogo ? String(origen.IdCiudad) : "OTRA";
+        siguiente.ciudad = enCatalogo ? "" : mayusculasRQ(origen.NombreCiudad);
+      }
+      return siguiente;
+    });
+  }, [contextoPerfilesRQ, perfilesRQ, ciudadesRQ, formularioRQ.requiereReemplazo,
+      retiroGuardado?.IdRetiroLaboral, rqGuardado]);
+
   const validarRQ = () => {
     const faltantes = [];
 
@@ -3503,9 +3552,10 @@ const OperacionesRetirosView = () => {
         faltantes.push("Perfil habilitado para el cargo");
       }
       if (!formularioRQ.idMotivoVacanteRQ) faltantes.push("Motivo de vacante");
-      if (!formularioRQ.cargoAprobadoPlanta) faltantes.push("¿Cargo aprobado en planta?");
-      if (!formularioRQ.ciudad.trim()) faltantes.push("Ciudad");
-      if (!formularioRQ.turno) faltantes.push("Turno");
+      const ciudadValida = formularioRQ.idCiudad === "OTRA"
+        ? Boolean(formularioRQ.ciudad.trim())
+        : ciudadesRQ.some((c) => String(c.IdCiudad) === formularioRQ.idCiudad);
+      if (!ciudadValida) faltantes.push("Ciudad de trabajo");
       if (!formularioRQ.observacionCliente.trim()) {
         faltantes.push("Observaciones del cliente");
       }
@@ -3590,9 +3640,11 @@ const OperacionesRetirosView = () => {
       if (requiereReemplazo) {
         formData.append("IdPerfilRQ", formularioRQ.idPerfilRQ);
         formData.append("IdMotivoVacanteRQ", formularioRQ.idMotivoVacanteRQ);
-        formData.append("CargoAprobadoPlanta", String(formularioRQ.cargoAprobadoPlanta === "SI").toLowerCase());
-        formData.append("Ciudad", formularioRQ.ciudad.trim());
-        formData.append("Turno", formularioRQ.turno);
+        if (formularioRQ.idCiudad === "OTRA") {
+          formData.append("Ciudad", formularioRQ.ciudad.trim());
+        } else {
+          formData.append("IdCiudad", formularioRQ.idCiudad);
+        }
         formData.append(
           "ObservacionCliente",
           formularioRQ.observacionCliente.trim()
@@ -3632,22 +3684,23 @@ const OperacionesRetirosView = () => {
 
       const rq = data?.data || {};
       setRqGuardado(rq);
-
-      const listoParaEnvio =
-        String(rq?.EstadoRQ || "").toUpperCase() ===
-        "LISTO_PARA_ENVIO";
-
-      // El resultado del guardado se muestra dentro del mismo bloque del RQ
-      // para evitar mensajes duplicados y para que Operaciones vea de inmediato
-      // el estado real del caso.
-      setMensajeGestion("");
-      setTipoMensajeGestion("info");
+      // Mantener el mismo retiro y el mismo paz y salvo, sin volver a editar la RQ publicada.
+      setRetiroGuardado((actual) => ({
+        ...actual,
+        ModoContinuacion: true,
+        ...(rq.EnviadoRRLL ? {
+          EstadoCasoRRLL: "ABIERTO", PendienteEnvioRRLL: false, EnviadoRRLL: true,
+        } : {}),
+      }));
+      setClienteListaAbierta(false);
+      setMensajeGestion(data?.message || "RQ guardada correctamente.");
+      setTipoMensajeGestion("success");
 
       // Esperamos a que React pinte la alerta y luego la ubicamos
       // en una zona cómoda de la pantalla. Evitamos scrollIntoView
       // porque con un formulario largo puede dejar el resultado demasiado arriba.
       window.setTimeout(() => {
-        const elemento = resultadoRQRef.current;
+        const elemento = document.getElementById("resumen-rq-continuacion") || resultadoRQRef.current;
 
         if (!elemento) {
           return;
@@ -3675,13 +3728,46 @@ const OperacionesRetirosView = () => {
     }
   };
 
+  const enviarRQSeleccion = async () => {
+    if (!retiroGuardado?.IdRetiroLaboral || !rqGuardado?.IdRQOperaciones ||
+        !rqRequiereReemplazo || rqEnviadaSeleccion || estadoOperativoRQ === "ENVIADO_RRLL" ||
+        enviandoSeleccionRQ || enviandoRRLL || enviandoPazSalvo) return;
+    if (String(formulario.idCliente || "") !== String(rqGuardado.IdCliente || "")) {
+      setMensajeGestion("Conserva el cliente de la RQ guardada antes de enviarla a Selección.");
+      setTipoMensajeGestion("warning");
+      return;
+    }
+    try {
+      setEnviandoSeleccionRQ(true);
+      setMensajeGestion("");
+      const response = await fetch(
+        `${API_URL}/operaciones/retiros/rq/retiro/${retiroGuardado.IdRetiroLaboral}/enviar-seleccion`,
+        { method: "POST", headers: construirHeaders() }
+      );
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.data?.EnviadoSeleccion) {
+        const detalle = data?.detail || data?.message || `No fue posible enviar la RQ. HTTP ${response.status}.`;
+        throw new Error(typeof detalle === "string" ? detalle : JSON.stringify(detalle));
+      }
+      setRqGuardado((actual) => ({ ...actual, ...data.data }));
+      setClienteListaAbierta(false);
+      setMensajeGestion(data.message || "RQ enviada a Selección. El paz y salvo continúa en Operaciones.");
+      setTipoMensajeGestion("success");
+    } catch (error) {
+      setMensajeGestion(error?.message || "No fue posible enviar la RQ a Selección.");
+      setTipoMensajeGestion("error");
+    } finally {
+      setEnviandoSeleccionRQ(false);
+    }
+  };
+
   const enviarCasoARRLL = async () => {
     if (!retiroGuardado?.IdRetiroLaboral) {
       return;
     }
 
     if (
-      String(rqGuardado?.EstadoRQ || "").toUpperCase() !==
+      estadoOperativoRQ !==
       "LISTO_PARA_ENVIO"
     ) {
       setMensajeGestion(
@@ -3722,7 +3808,6 @@ const OperacionesRetirosView = () => {
       setRqGuardado((actual) => ({
         ...(actual || {}),
         ...(data?.data || {}),
-        EstadoRQ: "ENVIADO_RRLL",
         EnviadoRRLL: true,
       }));
       setRetiroGuardado((actual) => ({
@@ -3740,7 +3825,7 @@ const OperacionesRetirosView = () => {
 
       setMensajeGestion(
         requiereReemplazoEnviado
-          ? "El retiro y la RQ fueron enviados correctamente a Relaciones Laborales. El proceso quedó bloqueado para nuevas modificaciones desde Operaciones."
+          ? "El retiro fue enviado a Relaciones Laborales. La RQ conserva su avance en Selección. El proceso quedó bloqueado para nuevas modificaciones desde Operaciones."
           : "El retiro fue enviado correctamente a Relaciones Laborales. Como no requiere reemplazo, no se generó requisición para Selección. El proceso quedó bloqueado para nuevas modificaciones desde Operaciones."
       );
       setTipoMensajeGestion("success");
@@ -4099,7 +4184,7 @@ const OperacionesRetirosView = () => {
                             ? "Cargando clientes..."
                             : "Escribe para buscar y seleccionar un cliente..."
                         }
-                        disabled={loadingClientes}
+                        disabled={loadingClientes || rqEnviadaSeleccion || enviandoSeleccionRQ}
                         className="min-h-12 bg-white pl-9 pr-10 text-gray-900 uppercase"
                       />
 
@@ -4110,7 +4195,7 @@ const OperacionesRetirosView = () => {
                             (actual) => !actual
                           )
                         }
-                        disabled={loadingClientes}
+                        disabled={loadingClientes || rqEnviadaSeleccion || enviandoSeleccionRQ}
                         className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 disabled:cursor-not-allowed"
                         title="Ver lista de clientes"
                       >
@@ -4120,7 +4205,7 @@ const OperacionesRetirosView = () => {
                       </button>
 
                       {clienteListaAbierta &&
-                        !loadingClientes &&
+                        !loadingClientes && !rqEnviadaSeleccion && !enviandoSeleccionRQ &&
                         !formulario.idCliente &&
                         String(formulario.clienteNombre || "").trim() && (
                         <div className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-gray-200 bg-white py-1 shadow-xl">
@@ -4161,13 +4246,11 @@ const OperacionesRetirosView = () => {
                     </div>
 
                     <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900">
-                      <span className="font-semibold">
-                        Valida el cliente:
-                      </span>{" "}
-                      el sistema carga automáticamente el cliente registrado
-                      actualmente en la base de datos. Si no corresponde,
-                      escribe el nombre y selecciona el cliente correcto de la
-                      lista antes de continuar.
+                      {rqEnviadaSeleccion
+                        ? "Cliente de la RQ enviada a Selección. Se conserva para no modificar una vacante en gestión."
+                        : <> <span className="font-semibold">Valida el cliente:</span>{" "}
+                          el sistema carga automáticamente el cliente registrado actualmente en la base de datos.
+                          Si no corresponde, selecciona el cliente correcto de la lista antes de continuar.</>}
                     </div>
                   </div>
                 </div>
@@ -4248,7 +4331,7 @@ const OperacionesRetirosView = () => {
                     )}
                   </div>
 
-                  {String(formulario.idMotivoRetiro) === "1" && (
+                  {!rqGuardado && String(formulario.idMotivoRetiro) === "1" && (
                     <div className="md:col-span-2">
                       <CampoArchivo
                         id="cartaRetiroRQ"
@@ -4608,18 +4691,18 @@ const OperacionesRetirosView = () => {
 
                       <div className={cn(
                         "mt-4 flex min-h-12 items-center justify-center rounded-xl border px-4 font-bold",
-                        String(rqGuardado?.EstadoRQ || "").toUpperCase() ===
+                        estadoOperativoRQ ===
                           "ENVIADO_RRLL"
                           ? "border-blue-600 bg-blue-600 text-white"
-                          : String(rqGuardado?.EstadoRQ || "").toUpperCase() ===
+                          : estadoOperativoRQ ===
                               "LISTO_PARA_ENVIO"
                             ? "border-emerald-600 bg-emerald-600 text-white"
                             : "border-amber-300 bg-amber-50 text-amber-900"
                       )}>
-                        {String(rqGuardado?.EstadoRQ || "").toUpperCase() ===
+                        {estadoOperativoRQ ===
                         "ENVIADO_RRLL"
                           ? "ENVIADO A RELACIONES LABORALES"
-                          : String(rqGuardado?.EstadoRQ || "").toUpperCase() ===
+                          : estadoOperativoRQ ===
                               "LISTO_PARA_ENVIO"
                             ? "CERRADO"
                             : "PENDIENTE EN OPERACIONES"}
@@ -4680,7 +4763,7 @@ const OperacionesRetirosView = () => {
                               Trabajador:
                             </span>
                             <p className="mt-1 text-blue-800">
-                              {trabajadorSeleccionado?.NombreCompleto || "—"}
+                              {mayusculasRQ(trabajadorSeleccionado?.NombreCompleto || "—")}
                             </p>
                           </div>
                           <div>
@@ -4696,9 +4779,9 @@ const OperacionesRetirosView = () => {
                               Líder:
                             </span>
                             <p className="mt-1 text-blue-800">
-                              {formulario.elaboradoPor ||
+                              {mayusculasRQ(formulario.elaboradoPor ||
                                 obtenerNombreUsuarioActual() ||
-                                "Usuario autenticado"}
+                                "Usuario autenticado")}
                             </p>
                           </div>
                         </div>
@@ -4730,7 +4813,7 @@ const OperacionesRetirosView = () => {
                             actualizarCampoRQ("observacion", valor)
                           }
                           rows={4}
-                          placeholder="Escribe o dicta la observación general de la novedad."
+                          placeholder="ESCRIBE O DICTA LA OBSERVACIÓN GENERAL DE LA NOVEDAD."
                         />
                       )}
 
@@ -4773,8 +4856,8 @@ const OperacionesRetirosView = () => {
                                     key={perfil.IdPerfilRQ}
                                     value={perfil.IdPerfilRQ}
                                   >
-                                    {perfil.CodigoPerfil} -{" "}
-                                    {perfil.DescripcionPerfil}
+                                    {mayusculasRQ(perfil.CodigoPerfil)} -{" "}
+                                    {mayusculasRQ(perfil.DescripcionPerfil)}
                                     {perfil.PerfilHistorico ? " (perfil histórico registrado)" : ""}
                                   </option>
                                 ))}
@@ -4799,6 +4882,14 @@ const OperacionesRetirosView = () => {
                                   El cargo del trabajador no tiene perfiles activos habilitados. Solicita la configuración del catálogo.
                                 </p>
                               )}
+                              {!loadingPerfilesRQ && contextoPerfilesRQ && (
+                                <p className="mt-2 text-xs text-slate-600">
+                                  {contextoPerfilesRQ.Precarga?.IdPerfilRQ != null &&
+                                    String(contextoPerfilesRQ.Precarga.IdPerfilRQ) === formularioRQ.idPerfilRQ
+                                    ? "Perfil asignado al trabajador en Selección."
+                                    : "Selecciona o confirma el perfil del reemplazo entre los habilitados para el cargo."}
+                                </p>
+                              )}
                               {perfilRQSeleccionado?.PerfilHistorico && (
                                 <p className="mt-2 text-xs text-amber-800">
                                   Se conserva el perfil histórico de la RQ. Si lo cambias, selecciona un perfil habilitado para el cargo.
@@ -4806,11 +4897,11 @@ const OperacionesRetirosView = () => {
                               )}
                               {perfilRQSeleccionado && (
                                 <div className="mt-3 rounded-xl border border-emerald-200 bg-white p-3 text-sm text-gray-700">
-                                  <div><strong>Código:</strong> {perfilRQSeleccionado.CodigoPerfil || "—"}</div>
-                                  <div><strong>Descripción:</strong> {perfilRQSeleccionado.DescripcionPerfil || "—"}</div>
-                                  <div><strong>Género:</strong> {perfilRQSeleccionado.Genero || "—"}</div>
-                                  <div><strong>Nivel escolaridad:</strong> {perfilRQSeleccionado.NivelEscolaridad || "—"}</div>
-                                  <div><strong>Observaciones:</strong> {perfilRQSeleccionado.Observaciones || "—"}</div>
+                                  <div><strong>Código:</strong> {mayusculasRQ(perfilRQSeleccionado.CodigoPerfil || "—")}</div>
+                                  <div><strong>Descripción:</strong> {mayusculasRQ(perfilRQSeleccionado.DescripcionPerfil || "—")}</div>
+                                  <div><strong>Género:</strong> {mayusculasRQ(perfilRQSeleccionado.Genero || "—")}</div>
+                                  <div><strong>Nivel escolaridad:</strong> {mayusculasRQ(perfilRQSeleccionado.NivelEscolaridad || "—")}</div>
+                                  <div><strong>Observaciones:</strong> {mayusculasRQ(perfilRQSeleccionado.Observaciones || "—")}</div>
                                 </div>
                               )}
                             </div>
@@ -4820,15 +4911,46 @@ const OperacionesRetirosView = () => {
                                 htmlFor="ciudadRQ"
                                 className="mb-2 block text-sm font-semibold text-gray-800"
                               >
-                                Ciudad *
+                                Ciudad de trabajo *
                               </label>
-                              <Input
+                              <select
                                 id="ciudadRQ"
-                                value={formularioRQ.ciudad}
-                                onChange={(event) => actualizarCampoRQ("ciudad", event.target.value)}
-                                placeholder="Escribe la ciudad donde se requiere la vacante"
-                                className="min-h-12"
-                              />
+                                value={formularioRQ.idCiudad}
+                                onChange={(event) => actualizarCampoRQ("idCiudad", event.target.value)}
+                                disabled={loadingPerfilesRQ}
+                                className="min-h-12 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm text-gray-900 shadow-sm outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
+                              >
+                                <option value="">{loadingPerfilesRQ ? "CARGANDO CIUDADES..." : "SELECCIONA LA CIUDAD"}</option>
+                                {ciudadesRQ.map((ciudad) => (
+                                  <option key={ciudad.IdCiudad} value={ciudad.IdCiudad}>
+                                    {mayusculasRQ(ciudad.NombreCiudad)}
+                                  </option>
+                                ))}
+                                <option value="OTRA">OTRA CIUDAD</option>
+                              </select>
+                              {formularioRQ.idCiudad === "OTRA" && (
+                                <Input
+                                  id="otraCiudadRQ"
+                                  aria-label="Otra ciudad de trabajo"
+                                  value={formularioRQ.ciudad}
+                                  onChange={(event) => actualizarCampoRQ("ciudad", event.target.value)}
+                                  placeholder="ESCRIBE LA CIUDAD DE TRABAJO"
+                                  className="mt-2 min-h-12"
+                                />
+                              )}
+                              {!loadingPerfilesRQ && contextoPerfilesRQ?.Precarga?.CiudadTrabajo ? (
+                                <p className="mt-2 text-xs text-slate-600">
+                                  Ciudad registrada en la RQ de ingreso
+                                  {contextoPerfilesRQ.Precarga.CiudadTrabajo.ConsecutivoRQ != null
+                                    ? ` RQ-GTH-${contextoPerfilesRQ.Precarga.CiudadTrabajo.ConsecutivoRQ}` : ""}:
+                                  {" "}{mayusculasRQ(contextoPerfilesRQ.Precarga.CiudadTrabajo.NombreCiudad)}.
+                                  Confirma o corrige la ciudad de trabajo actual.
+                                </p>
+                              ) : !loadingPerfilesRQ && (
+                                <p className="mt-2 text-xs text-slate-600">
+                                  Selecciona la ciudad donde se requiere el reemplazo.
+                                </p>
+                              )}
                             </div>
 
                             <div>
@@ -4838,32 +4960,16 @@ const OperacionesRetirosView = () => {
                                 className="min-h-12 w-full rounded-xl border border-gray-200 bg-white px-3 text-sm">
                                 <option value="">Selecciona el motivo</option>
                                 {motivosVacanteRQ.map((motivo) => (
-                                  <option key={motivo.IdMotivoVacanteRQ} value={motivo.IdMotivoVacanteRQ}>{motivo.NombreMotivoVacante}</option>
+                                  <option key={motivo.IdMotivoVacanteRQ} value={motivo.IdMotivoVacanteRQ}>{mayusculasRQ(motivo.NombreMotivoVacante)}</option>
                                 ))}
                               </select>
                             </div>
-                            <CampoSelect id="cargoAprobadoPlantaRQ" label="¿Cargo aprobado en planta?"
-                              value={formularioRQ.cargoAprobadoPlanta}
-                              onChange={(valor) => actualizarCampoRQ("cargoAprobadoPlanta", valor)}
-                              options={["SI", "NO"]} required />
-
-                            <CampoSelect
-                              id="turnoRQ"
-                              label="Turno"
-                              value={formularioRQ.turno}
-                              onChange={(valor) =>
-                                actualizarCampoRQ("turno", valor)
-                              }
-                              options={TURNOS_RQ}
-                              required
-                            />
-
                             <div>
                               <label className="mb-2 block text-sm font-semibold text-gray-800">
                                 Empresa contratante
                               </label>
                               <div className="flex min-h-12 items-center rounded-xl border border-gray-200 bg-gray-100 px-3 text-sm font-semibold text-gray-700" aria-readonly="true">
-                                {empresasPorTrabajador[String(obtenerIdRegistroPersonal(trabajadorSeleccionado))]?.NombreEmpresaContratante || "No disponible"}
+                                {mayusculasRQ(empresasPorTrabajador[String(obtenerIdRegistroPersonal(trabajadorSeleccionado))]?.NombreEmpresaContratante || "No disponible")}
                               </div>
                               <p className="mt-1 text-xs text-gray-500">
                                 {retiroGuardado?.ModoContinuacion
@@ -4871,6 +4977,28 @@ const OperacionesRetirosView = () => {
                                   : "Se toma de la vinculación laboral activa. No se puede modificar."}
                               </p>
                             </div>
+
+                            <div>
+                              <label className="mb-2 block text-sm font-semibold text-gray-800">Tipo de contrato</label>
+                              <div className="flex min-h-12 items-center rounded-xl border border-gray-200 bg-gray-100 px-3 text-sm font-semibold text-gray-700" aria-readonly="true">
+                                {loadingPerfilesRQ ? "CARGANDO..." : mayusculasRQ(contextoPerfilesRQ?.Precarga?.ContratoTitular?.TipoContrato || "No registrado")}
+                              </div>
+                              <p className="mt-1 text-xs text-gray-500">Se hereda del ciclo laboral del titular. No se puede modificar.</p>
+                            </div>
+                            {Number(contextoPerfilesRQ?.Precarga?.ContratoTitular?.IdTipoContrato) === 2 && (
+                              <div>
+                                <label className="mb-2 block text-sm font-semibold text-gray-800">Duración del contrato</label>
+                                <div className="flex min-h-12 items-center rounded-xl border border-gray-200 bg-gray-100 px-3 text-sm font-semibold text-gray-700" aria-readonly="true">
+                                  {contextoPerfilesRQ.Precarga.ContratoTitular.DuracionContratoMeses != null
+                                    ? `${contextoPerfilesRQ.Precarga.ContratoTitular.DuracionContratoMeses} MESES`
+                                    : "NO REGISTRADA"}
+                                </div>
+                                <p className="mt-1 text-xs text-gray-500">Duración registrada en la vinculación del trabajador que se reemplaza.</p>
+                              </div>
+                            )}
+                            {contextoPerfilesRQ?.Precarga?.ErrorContratoTitular && (
+                              <p className="col-span-full text-xs text-amber-800">{contextoPerfilesRQ.Precarga.ErrorContratoTitular}</p>
+                            )}
 
                           </div>
 
@@ -4886,27 +5014,27 @@ const OperacionesRetirosView = () => {
                                 )
                               }
                               rows={4}
-                              placeholder="Escribe o dicta las condiciones u observaciones informadas por el cliente."
+                              placeholder="ESCRIBE O DICTA LAS CONDICIONES U OBSERVACIONES INFORMADAS POR EL CLIENTE."
                               required
                             />
                           </div>
                         </div>
                       )}
 
-                      {String(rqGuardado?.EstadoRQ || "").toUpperCase() !==
+                      {estadoOperativoRQ !==
                         "LISTO_PARA_ENVIO" && (
                         <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
                           <Button
                             type="button"
                             onClick={guardarRQ}
-                            disabled={guardandoRQ || enviandoRRLL}
+                            disabled={guardandoRQ || enviandoRRLL || enviandoPazSalvo || enviandoSeleccionRQ}
                             className="min-h-12 rounded-xl bg-blue-600 px-6 font-semibold text-white hover:bg-blue-700 disabled:bg-gray-300"
                           >
                             {guardandoRQ
                               ? "Guardando..."
                               : formularioRQ.requiereReemplazo === "NO"
                                 ? "Confirmar sin reemplazo"
-                                : "Guardar RQ"}
+                                : "Guardar RQ y enviar a Selección"}
                           </Button>
                         </div>
                       )}
@@ -4915,16 +5043,14 @@ const OperacionesRetirosView = () => {
                         "PENDIENTE_OPERACIONES",
                         "LISTO_PARA_ENVIO",
                       ].includes(
-                        String(rqGuardado?.EstadoRQ || "").toUpperCase()
+                        estadoOperativoRQ
                       ) && (
                         <div
                           ref={resultadoRQRef}
                           id="resultado-rq-operaciones"
                           className={cn(
                             "scroll-mt-24 rounded-2xl border-2 px-5 py-5 shadow-sm sm:px-6 sm:py-6",
-                            String(
-                              rqGuardado?.EstadoRQ || ""
-                            ).toUpperCase() === "LISTO_PARA_ENVIO"
+                            estadoOperativoRQ === "LISTO_PARA_ENVIO"
                               ? "border-emerald-300 bg-emerald-50 text-emerald-900"
                               : "border-amber-300 bg-amber-50 text-amber-900"
                           )}
@@ -4936,9 +5062,7 @@ const OperacionesRetirosView = () => {
                               <h4 className="text-base font-extrabold uppercase tracking-wide sm:text-lg">
                                 {formularioRQ.requiereReemplazo === "NO"
                                   ? "Decisión registrada - no requiere reemplazo"
-                                  : String(
-                                      rqGuardado?.EstadoRQ || ""
-                                    ).toUpperCase() === "LISTO_PARA_ENVIO"
+                                  : estadoOperativoRQ === "LISTO_PARA_ENVIO"
                                     ? "RQ guardado - listo para envío"
                                     : "RQ guardado - pendiente en Operaciones"}
                               </h4>
@@ -4957,16 +5081,12 @@ const OperacionesRetirosView = () => {
                               <p
                                 className={cn(
                                   "mt-2 leading-relaxed",
-                                  String(
-                                    rqGuardado?.EstadoRQ || ""
-                                  ).toUpperCase() === "LISTO_PARA_ENVIO"
+                                  estadoOperativoRQ === "LISTO_PARA_ENVIO"
                                     ? "text-base font-bold sm:text-lg"
                                     : "text-sm sm:text-base"
                                 )}
                               >
-                                {String(
-                                  rqGuardado?.EstadoRQ || ""
-                                ).toUpperCase() === "LISTO_PARA_ENVIO"
+                                {estadoOperativoRQ === "LISTO_PARA_ENVIO"
                                   ? "El Paz y Salvo está CERRADO y el caso ya está listo para enviarse a Relaciones Laborales."
                                   : "El caso permanece en Operaciones porque el Paz y Salvo está ABIERTO. Todavía no ha sido enviado a Relaciones Laborales."}
                               </p>
@@ -4975,13 +5095,13 @@ const OperacionesRetirosView = () => {
                         </div>
                       )}
 
-                      {String(rqGuardado?.EstadoRQ || "").toUpperCase() ===
+                      {estadoOperativoRQ ===
                         "LISTO_PARA_ENVIO" && (
                         <div className="flex flex-col gap-3 sm:flex-row sm:justify-end">
                           <Button
                             type="button"
                             onClick={enviarCasoARRLL}
-                            disabled={enviandoRRLL}
+                            disabled={enviandoRRLL || enviandoSeleccionRQ || enviandoPazSalvo}
                             className="min-h-12 rounded-xl bg-emerald-600 px-6 font-semibold text-white hover:bg-emerald-700 disabled:bg-gray-300"
                           >
                             {enviandoRRLL
@@ -5007,7 +5127,7 @@ const OperacionesRetirosView = () => {
                     descripcion={
                       rqGuardado?.RequiereReemplazo === true ||
                       String(rqGuardado?.RequiereReemplazo).toLowerCase() === "true"
-                        ? "La requisición ya fue diligenciada. En este paso Operaciones solo debe finalizar el Paz y Salvo y continuar con el envío."
+                        ? "La gestión de Selección es independiente del cierre del Paz y Salvo en Operaciones."
                         : "Ya se confirmó que este retiro NO requiere reemplazo. No debes volver a diligenciar una RQ; únicamente finaliza el Paz y Salvo."
                     }
                   >
@@ -5027,23 +5147,70 @@ const OperacionesRetirosView = () => {
 
                         <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
                           <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                            Estado del RQ
+                            Estado en Operaciones
                           </p>
                           <p className={cn(
                             "mt-1 text-sm font-bold",
-                            String(rqGuardado?.EstadoRQ || "").toUpperCase() ===
+                            estadoOperativoRQ ===
                               "ENVIADO_RRLL"
                               ? "text-blue-700"
-                              : String(rqGuardado?.EstadoRQ || "").toUpperCase() ===
+                              : estadoOperativoRQ ===
                                   "LISTO_PARA_ENVIO"
                                 ? "text-emerald-700"
                                 : "text-amber-700"
                           )}>
-                            {String(rqGuardado?.EstadoRQ || "PENDIENTE_OPERACIONES")
-                              .replaceAll("_", " ")}
+                            {estadoOperativoRQ.replaceAll("_", " ")}
                           </p>
                         </div>
+                        {rqRequiereReemplazo && (
+                          <>
+                            <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
+                              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Radicado RQ</p>
+                              <p className="mt-1 text-sm font-bold text-gray-900">{mostrarRadicadoRQ(rqGuardado)}</p>
+                            </div>
+                            <div className={cn("rounded-xl border p-4", rqEnviadaSeleccion ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50")}>
+                              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Estado en Selección</p>
+                              <p className={cn("mt-1 text-sm font-bold", rqEnviadaSeleccion ? "text-emerald-800" : "text-amber-800")}>
+                                {rqEnviadaSeleccion
+                                  ? String(rqGuardado.EstadoRQ === "ENVIADO_RRLL" ? "ENVIADO A SELECCIÓN" : rqGuardado.EstadoRQ || "ENVIADO A SELECCIÓN").replaceAll("_", " ")
+                                  : "PENDIENTE DE ENVÍO"}
+                              </p>
+                            </div>
+                          </>
+                        )}
                       </div>
+
+                      {rqRequiereReemplazo && (
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
+                            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Tipo de contrato</p>
+                            <p className="mt-1 text-sm font-bold text-gray-900">{mayusculasRQ(rqGuardado.TipoContrato || "No registrado")}</p>
+                          </div>
+                          {Number(rqGuardado.IdTipoContrato) === 2 && (
+                            <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
+                              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Duración del contrato</p>
+                              <p className="mt-1 text-sm font-bold text-gray-900">{rqGuardado.DuracionContratoMeses != null ? `${rqGuardado.DuracionContratoMeses} MESES` : "NO REGISTRADA"}</p>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {rqRequiereReemplazo && rqEnviadaSeleccion && (
+                        <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-900">
+                          <p className="font-bold">RQ enviada a Selección</p>
+                          <p className="mt-1 text-sm">Selección ya puede gestionar esta vacante. El envío a Relaciones Laborales es independiente.</p>
+                        </div>
+                      )}
+                      {rqRequiereReemplazo && !rqEnviadaSeleccion && estadoOperativoRQ !== "ENVIADO_RRLL" && (
+                        <div className="flex flex-col gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+                          <p className="text-sm text-blue-900">Esta RQ ya está guardada. Envíala a Selección sin cerrar el Paz y Salvo.</p>
+                          <Button type="button" onClick={enviarRQSeleccion}
+                            disabled={enviandoSeleccionRQ || enviandoPazSalvo || enviandoRRLL}
+                            className="min-h-12 shrink-0 rounded-xl bg-blue-600 px-6 font-semibold text-white hover:bg-blue-700">
+                            {enviandoSeleccionRQ ? "Enviando..." : "Enviar RQ a Selección"}
+                          </Button>
+                        </div>
+                      )}
 
                       {formularioRQ.observacion && (
                         <div className="rounded-xl border border-blue-200 bg-blue-50 p-4">
@@ -5056,7 +5223,7 @@ const OperacionesRetirosView = () => {
                         </div>
                       )}
 
-                      {String(rqGuardado?.EstadoRQ || "").toUpperCase() ===
+                      {estadoOperativoRQ ===
                       "ENVIADO_RRLL" ? (
                         <div className="rounded-xl border border-blue-300 bg-blue-50 p-4 text-blue-900">
                           <div className="flex items-start gap-3">
@@ -5074,7 +5241,7 @@ const OperacionesRetirosView = () => {
                             </div>
                           </div>
                         </div>
-                      ) : String(rqGuardado?.EstadoRQ || "").toUpperCase() ===
+                      ) : estadoOperativoRQ ===
                         "LISTO_PARA_ENVIO" ? (
                         <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-900">
                           <div className="flex items-start gap-3">
@@ -5094,7 +5261,7 @@ const OperacionesRetirosView = () => {
                           <p className="mt-1 text-sm leading-relaxed">
                             {rqGuardado?.RequiereReemplazo === true ||
                             String(rqGuardado?.RequiereReemplazo).toLowerCase() === "true"
-                              ? "La RQ ya está registrada. Revisa el Paz y Salvo y usa el botón principal de abajo para cerrarlo. Después continuará el envío correspondiente."
+                              ? "El Paz y Salvo continúa abierto. Guarda el avance o ciérralo cuando esté completo; Selección puede gestionar la RQ sin esperar ese cierre."
                               : "Ya se confirmó que NO requiere reemplazo. Cierra el Paz y Salvo y el retiro será enviado automáticamente a Relaciones Laborales, sin pasar por Selección."}
                           </p>
                         </div>
@@ -5105,7 +5272,7 @@ const OperacionesRetirosView = () => {
               )}
 
               {mensajeGestion &&
-                (String(rqGuardado?.EstadoRQ || "").toUpperCase() ===
+                (estadoOperativoRQ ===
                 "ENVIADO_RRLL" ? (
                   <div className="rounded-2xl border border-emerald-300 bg-emerald-50 px-6 py-8 text-center text-emerald-950 shadow-sm">
                     <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100">
@@ -5159,23 +5326,22 @@ const OperacionesRetirosView = () => {
                     type="button"
                     variant="outline"
                     onClick={limpiarGestionRetiro}
+                    disabled={enviandoSeleccionRQ || enviandoRRLL || enviandoPazSalvo || guardandoRQ}
                     className="min-h-12 rounded-xl px-6"
                   >
-                    {String(rqGuardado?.EstadoRQ || "").toUpperCase() ===
+                    {estadoOperativoRQ ===
                     "ENVIADO_RRLL"
                       ? "Volver a Retiros"
                       : "Cancelar"}
                   </Button>
 
                   {retiroGuardado?.ModoContinuacion ? (
-                    String(rqGuardado?.EstadoRQ || "").toUpperCase() ===
-                    "ENVIADO_RRLL" ? null : String(
-                        rqGuardado?.EstadoRQ || ""
-                      ).toUpperCase() === "LISTO_PARA_ENVIO" ? (
+                    estadoOperativoRQ ===
+                    "ENVIADO_RRLL" ? null : estadoOperativoRQ === "LISTO_PARA_ENVIO" ? (
                       <Button
                         type="button"
                         onClick={enviarCasoARRLL}
-                        disabled={enviandoRRLL}
+                        disabled={enviandoRRLL || enviandoSeleccionRQ || enviandoPazSalvo}
                         className="min-h-12 rounded-xl bg-emerald-600 px-6 font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500"
                       >
                         {enviandoRRLL
@@ -5188,7 +5354,7 @@ const OperacionesRetirosView = () => {
                           type="button"
                           variant="outline"
                           onClick={() => enviarPazSalvo("ABIERTO")}
-                          disabled={enviandoPazSalvo || String(retiroGuardado?.EstadoPazYSalvo || "").toUpperCase() !== "ABIERTO"}
+                          disabled={enviandoPazSalvo || enviandoSeleccionRQ || guardandoRQ || enviandoRRLL || String(retiroGuardado?.EstadoPazYSalvo || "").toUpperCase() !== "ABIERTO"}
                           className="min-h-12 rounded-xl border-blue-300 px-6 font-semibold text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-400"
                         >
                           {enviandoPazSalvo
@@ -5199,7 +5365,7 @@ const OperacionesRetirosView = () => {
                         <Button
                           type="button"
                           onClick={() => enviarPazSalvo("CERRADO")}
-                          disabled={enviandoPazSalvo || !rqGuardado}
+                          disabled={enviandoPazSalvo || enviandoSeleccionRQ || guardandoRQ || enviandoRRLL || !rqGuardado}
                           className="min-h-12 rounded-xl bg-emerald-600 px-6 font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500"
                         >
                           {enviandoPazSalvo

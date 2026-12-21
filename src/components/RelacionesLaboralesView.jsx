@@ -3885,7 +3885,7 @@ if (step === "agenda_general_rrll") {
     // Los DEVUELTO_NOMINA conservan su bandeja independiente existente.
     const tabsRetiros = [
       { id: "ABIERTOS_OPERACIONES", label: "Abiertos en Operaciones", rows: abiertosOperaciones, mensaje: "Estos trabajadores todavía están siendo gestionados por Operaciones. La información es únicamente de consulta para Relaciones Laborales.", vacio: "No hay retiros abiertos actualmente en Operaciones.", accion: "En Operaciones · Solo consulta" },
-      { id: "CERRADOS_OPERACIONES", label: "Cerrados por Operaciones", rows: cerradosOperaciones, mensaje: "Estos procesos fueron recibidos por Relaciones Laborales y están pendientes de gestión. Selecciona Gestionar para continuar el retiro.", vacio: "No hay retiros pendientes de gestión en RRLL.", accion: "Gestionar" },
+      { id: "CERRADOS_OPERACIONES", label: "Abiertos RRLL", rows: cerradosOperaciones, mensaje: "Estos procesos fueron recibidos por Relaciones Laborales y están pendientes de gestión. Selecciona Gestionar para continuar el retiro.", vacio: "No hay retiros pendientes de gestión en RRLL.", accion: "Gestionar" },
       { id: "CANCELADOS", label: "Cancelados por Operaciones", rows: bandejaRetirosRRLL.cancelados || [], mensaje: "Histórico de cancelaciones. Solo consulta.", vacio: "No hay retiros cancelados.", accion: "Ver" },
       { id: "ENVIADOS_NOMINA", label: "Enviados a Nómina", rows: enviadosNomina, mensaje: "Histórico de retiros enviados a Nómina, pendientes y finalizados. Información de solo consulta.", vacio: "No hay retiros enviados a Nómina.", accion: "Ver" },
     ];
