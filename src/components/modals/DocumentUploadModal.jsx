@@ -9,7 +9,8 @@ import {
   obtenerDocumentoSeguridadBase64,
   obtenerDocumentoSeguridadBase64PorVinculacion,
   RegistrarDocumentosSeguridad,
-  EliminarDocumentoSeguridadPorTipo
+  EliminarDocumentoSeguridadPorTipo,
+  EliminarDocumentoContratacionExacto
 } from '@/services/documentosSeguridad';
 import {
   RegistrarDocumentosContratacion,
@@ -1278,6 +1279,51 @@ const descargarDocumentoRetiro = async (doc) => {
       if (contextoPruebas.current === contexto) setProcesandoPruebas(false);
     }
   };
+  // Solo para adjuntos individuales de Contratación: enviar el ID real.
+  // El backend identifica el ciclo si la respuesta del listado no lo incluye.
+  const eliminarDocumentoIndividualContratacion = async (doc, tipoId) => {
+    if (soloLectura || esHistorico || !doc) return;
+
+    try {
+      // Los archivos aún no guardados solo se retiran de la sesión.
+      if (doc.EsNuevoDocumentoContratacion === true && doc.IdTemporalFrontend && !doc.IdDocumento) {
+        setDocumentos(prev => prev.filter(d => d.IdTemporalFrontend !== doc.IdTemporalFrontend));
+        toast({ title: 'Documento retirado de la carga' });
+        return;
+      }
+      const id = Number(obtenerIdRegistroPersonal());
+      const tipo = Number(tipoId);
+      const idDocumento = Number(doc.IdDocumento);
+      if (![id, tipo, idDocumento].every(n => Number.isSafeInteger(n) && n > 0) ||
+          Number(doc.IdTipoDocumentacion) !== tipo) {
+        throw new Error('No se pudo identificar el documento. Cierre y vuelva a abrir la carpeta.');
+      }
+      const cicloDoc = doc.IdVinculacionLaboral ?? null;
+      const ciclo = idVinculacionLaboral ?? cicloDoc;
+      if (ciclo != null && (!Number.isSafeInteger(Number(ciclo)) || Number(ciclo) <= 0)) {
+        throw new Error('La vinculación del documento no es válida.');
+      }
+      if (idVinculacionLaboral != null && cicloDoc != null &&
+          Number(idVinculacionLaboral) !== Number(cicloDoc)) {
+        throw new Error('El documento corresponde a otra vinculación laboral.');
+      }
+
+      if (!window.confirm(`¿Seguro que deseas eliminar el documento "${doc.Nombre || 'seleccionado'}"?`)) return;
+      const contexto = contextoPruebas.current;
+      const response = await EliminarDocumentoContratacionExacto(id, tipo, idDocumento, ciclo);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.ok !== true || Number(data.IdDocumento) !== idDocumento) {
+        throw new Error(typeof data.detail === 'string' ? data.detail : 'No fue posible confirmar la eliminación del documento.');
+      }
+      if (contextoPruebas.current !== contexto) return;
+      setDocumentos(prev => prev.filter(d => Number(d.IdDocumento) !== idDocumento));
+      toast({ title: 'Documento eliminado correctamente' });
+    } catch (error) {
+      console.error('Error eliminando documento individual de contratación:', error);
+      toast({ title: 'Error al eliminar documento', description: error.message, variant: 'destructive' });
+    }
+  };
+
   const removeDocument = async (tipoId) => {
     if (soloLectura) return;
 
@@ -3050,7 +3096,7 @@ const renderCarpetaSaludOcupacional = () => (
                                           onClick={() =>
                                             esMultiple
                                               ? eliminarDocumentoContratacionFront(doc)
-                                              : removeDocument(req.id)
+                                              : eliminarDocumentoIndividualContratacion(doc, req.id)
                                           }
                                         >
                                           <Trash2 className="w-4 h-4 mr-2" />

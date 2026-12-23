@@ -110,3 +110,28 @@ export async function EliminarPruebaConocimiento(
 
   return response;
 }
+
+// Eliminación exacta de documentos individuales de contratación.
+export async function EliminarDocumentoContratacionExacto(
+  idRegistroPersonal,
+  idTipoDocumentacion,
+  idDocumento,
+  idVinculacionLaboral = null
+) {
+  const token = getToken();
+
+  let endpoint = `/documentos-seguridad/registro/${idRegistroPersonal}/tipo/${idTipoDocumentacion}/documento/${idDocumento}`;
+
+  if (idVinculacionLaboral != null) {
+    endpoint += `?id_vinculacion_laboral=${encodeURIComponent(
+      idVinculacionLaboral
+    )}`;
+  }
+
+  return fetch(getApiUrl(endpoint), {
+    method: 'DELETE',
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+}
