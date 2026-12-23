@@ -1722,12 +1722,27 @@ setreEps(epsTexto);
       const epsTexto =
       EPS?.find((e) => String(e.key) === String(formData?.IdTipoEps))?.value || '';
 
-  const handleDescargarEntrevista = async () => {
-    if (!validarDatosPersonalesEntrevista()) return;
+  // Consultar la asignación persistida, no el nombre anterior del Select.
+  const consultarCargoPdfEntrevista = async () => {
+    try {
+      const asignacion = await getAsignacionCargoCliente(formData.IdRegistroPersonal);
+      const nombre = String(asignacion?.CargoNombre || '').trim();
+      if (Number(asignacion?.IdCargo) > 0 && !nombre) {
+        throw new Error('El cargo guardado no tiene nombre en el catálogo.');
+      }
+      return nombre;
+    } catch (error) {
+      // Se mantiene permitido entrevistar antes de asignar cargo.
+      if (/no existe asignaci[oó]n.*cargo.*cliente.*salario/i.test(String(error?.message || ''))) return '';
+      throw error;
+    }
+  };
 
-  const entrevistaBase = Array.isArray(formData?.entrevista)
+  // Reutilizar exclusivamente el generador existente de entrevista (67).
+  const generarPdfEntrevista = async (cargoNombre, entrevistaGuardada = null) => {
+  const entrevistaBase = entrevistaGuardada || (Array.isArray(formData?.entrevista)
   ? (formData.entrevista[0] || {})
-  : (formData?.entrevista || {});
+  : (formData?.entrevista || {}));
 
    const contextoLaboralPdf = String(entrevistaBase?.ContextoLaboralSeleccion || '').trim();
    const experienciasValidas = Array.isArray(formData?.experienciaLaboral)
@@ -1819,7 +1834,7 @@ const campos = {
   DOCUMENTO: formData?.cedula || '',
   BARRIO: (formData?.datosAdicionales?.[0]?.Barrio || '').toUpperCase(),
   LOCALIDAD: formData?.datosAdicionales?.[0]?.localidad?.Nombre || '',
-  CARGO: formData?.asignacionCargo?.CargoNombre || '',
+  CARGO: String(cargoNombre || '').trim().toUpperCase(),
   NUCLEO_FAMILIAR: String(observacionNucleoOriginal || '').trim().toUpperCase(),
   HIJOS: String(formData?.CuantosHijos ?? ''),
   EDAD: calcularEdad(formData?.fechaNacimiento),
@@ -1854,7 +1869,7 @@ const campos = {
 
 // El sello del PDF toma el mismo último guardado que aparece en la tabla
 // de entrevistas; no se obtiene de la fecha/hora de descarga.
-const entrevistaEnHistorial = (formData?.entrevistas || []).find(
+const entrevistaEnHistorial = entrevistaGuardada || (formData?.entrevistas || []).find(
   (item) => String(item?.IdEntrevista ?? item?.IdEntrevistaCandidato ?? '') ===
     String(entrevistaBase?.IdEntrevista ?? entrevistaBase?.IdEntrevistaCandidato ?? '')
 ) || entrevistaBase;
@@ -1869,12 +1884,21 @@ console.log('observacionExperiencia final:', observacionExperiencia);
 console.log('campos.EXPERIENCIA:', campos?.EXPERIENCIA);
 console.log('campos completos:', campos);
 
+    const response = await DescargarDocumentoPdf(
+      campos, 'entrevista', formData?.IdVinculacionLaboral ?? null,
+      contextoPdfSeleccion(idEmpresaEntrevista)
+    );
+    const pdf = await extraerPdfSeleccion(response, 'Entrevista de selección');
+    const base64 = String(pdf).replace(/^data:[^,]*;base64,/i, '').replace(/\s/g, '');
+    if (!base64.startsWith('JVBERi0')) throw new Error('El servicio no devolvió un PDF válido.');
+    return base64;
+  };
+
+  const handleDescargarEntrevista = async () => {
+    if (!validarDatosPersonalesEntrevista()) return;
     try {
-      const response = await DescargarDocumentoPdf(
-        campos, 'entrevista', formData?.IdVinculacionLaboral ?? null,
-        contextoPdfSeleccion(idEmpresaEntrevista)
-      );
-      const pdf_base64 = await extraerPdfSeleccion(response, 'Entrevista de selección');
+      const cargoNombre = await consultarCargoPdfEntrevista();
+      const pdf_base64 = await generarPdfEntrevista(cargoNombre);
       descargarDocumento({ DocumentoBase64: 'data:application/pdf;base64,' + pdf_base64,
         Nombre: 'Entrevista_Seleccion.pdf', Formato: 'application/pdf' });
     } catch (error) {
@@ -2090,6 +2114,84 @@ console.log('campos completos:', campos);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, aspirante?.id]);
 
+  const actualizarPdfEntrevistaPorCargo = async (cargoNombre) => {
+    // Solo actualizar una entrevista ya existente y perteneciente al proceso actual.
+    // No llamar al endpoint de guardado de entrevistas ni cambiar su fecha.
+    if (!Array.isArray(formData?.entrevistas) || !formData.entrevistas.length) return false;
+    const persona = Number(formData.IdRegistroPersonal);
+    const ciclo = formData.IdVinculacionLaboral == null ? null : Number(formData.IdVinculacionLaboral);
+    if (!Number.isSafeInteger(persona) || persona <= 0 ||
+        (ciclo !== null && (!Number.isSafeInteger(ciclo) || ciclo <= 0))) {
+      throw new Error('El proceso actual no tiene identificadores válidos.');
+    }
+    const ciclosConfirmados = (await getAspirantePorCiclos(persona))?.data;
+    if (!ciclosConfirmados || (ciclo === null && (ciclosConfirmados.vinculacionActual ||
+        (ciclosConfirmados.vinculacionesHistoricas || []).length))) {
+      throw new Error('No se pudo confirmar el ciclo de la entrevista.');
+    }
+    if (ciclo !== null && (Number(ciclosConfirmados.vinculacionActual?.IdVinculacionLaboral) !== ciclo ||
+        ciclosConfirmados.vinculacionActual?.EstadoVinculacion !== 'EN_PROCESO')) {
+      throw new Error('No se actualizará un documento de una vinculación histórica o activa.');
+    }
+    const consulta = await entrevistaCandidatoService.listarPorRegistro(persona, ciclo);
+    const filas = Array.isArray(consulta?.data) ? consulta.data : (consulta?.data ? [consulta.data] : []);
+    const entrevistasActuales = filas.filter(e =>
+      Number(e.IdRegistroPersonal ?? e.IdRegistroPerso) === persona &&
+      (e.IdVinculacionLaboral == null ? null : Number(e.IdVinculacionLaboral)) === ciclo
+    );
+    if (entrevistasActuales.length !== 1) {
+      throw new Error('No se pudo identificar una única entrevista del proceso actual.');
+    }
+
+    // La consulta por ciclo impide modificar una entrevista de otro reintegro.
+    const respuestaDocs = ciclo
+      ? await obtenerDocumentoSeguridadBase64PorVinculacion(persona, ciclo)
+      : await getDocumentosSeguridad(persona, { incluir_contenido: false });
+    if (!Array.isArray(respuestaDocs?.data)) throw new Error('No se pudieron consultar los documentos de Seguridad.');
+    const docs = respuestaDocs.data.filter(d => Number(d.IdTipoDocumentacion) === 67);
+    if (!docs.length) return false;
+    if (docs.length !== 1 || !docs[0].IdDocumento) {
+      throw new Error('No se pudo identificar un único PDF de entrevista del proceso actual.');
+    }
+
+    const original = docs[0];
+    const datosGuardados = datosPersonalesGuardados.current;
+    const ds = formData.datosSeleccion || {};
+    if (!datosGuardados || datosGuardados.id !== String(persona) ||
+        (datosGuardados.ciclo ?? null) !== ciclo ||
+        datosGuardados.antecedentes !== String(ds.AntecedentesMedicos ?? '').trim() ||
+        datosGuardados.medicamentos !== String(ds.Medicamentos ?? '').trim() ||
+        datosGuardados.respuesta !== ds.HaTrabajadoAntesEnLaEmpresa ||
+        datosGuardados.tipo !== String(ds.TipoCargo)) {
+      throw new Error('Hay datos personales pendientes de guardar. No se reemplazó el PDF existente.');
+    }
+    const pdf = await generarPdfEntrevista(cargoNombre, entrevistasActuales[0]);
+    const contenido = 'data:application/pdf;base64,' + pdf;
+    const respuesta = await RegistrarDocumentosSeguridad({
+      idRegistroPersonal: persona,
+      ...(ciclo ? { idVinculacionLaboral: ciclo } : {}),
+      documentos_seguridad: [{
+        IdTipoDocumentacion: 67,
+        Nombre: original.Nombre || `Entrevista_Seleccion_${persona}.pdf`,
+        Formato: 'application/pdf',
+        DocumentoCargado: contenido,
+      }],
+    });
+    if (!respuesta?.ok) {
+      const detalle = await respuesta?.json().catch(() => ({}));
+      throw new Error(typeof detalle?.detail === 'string' ? detalle.detail : 'No fue posible actualizar el PDF de entrevista.');
+    }
+    setFormData(prev => Number(prev.IdRegistroPersonal) !== persona ? prev : ({
+      ...prev,
+      documentosSeguridad: (prev.documentosSeguridad || []).map(doc =>
+        String(doc.IdDocumento) === String(original.IdDocumento)
+          ? { ...doc, DocumentoBase64: contenido, DocumentoCargado: contenido, _seguridadLiviano: false }
+          : doc
+      ),
+    }));
+    return true;
+  };
+
   const handleGuardarAsignacionCargoCliente = async () => {
     // Protección visual/funcional de cargo, salario y cliente.
     // Estado 24 permite ajustes desde Selección; estados posteriores permanecen bloqueados.
@@ -2131,6 +2233,30 @@ console.log('campos completos:', campos);
       };
       const response = await upsertAsignacionCargoCliente(payload);
       if (response.ok) {
+        // El guardado del cargo fue confirmado. Sincronizar el nombre devuelto
+        // por la API y después actualizar el PDF existente de forma independiente.
+        try {
+          const asignacionGuardada = await response.json();
+          setFormData(prev => Number(prev.IdRegistroPersonal) !== Number(payload.IdRegistroPersonal) ? prev : ({
+            ...prev,
+            asignacionCargo: { ...prev.asignacionCargo, CargoNombre: asignacionGuardada?.CargoNombre || '' },
+          }));
+          if (Array.isArray(formData?.entrevistas) && formData.entrevistas.length) {
+            const cargoNombre = await consultarCargoPdfEntrevista();
+            const actualizado = cargoNombre ? await actualizarPdfEntrevistaPorCargo(cargoNombre) : false;
+            if (actualizado) {
+              toast({ title: 'Entrevista actualizada', description: 'El cargo se actualizó en el documento de Seguridad sin volver a guardar la entrevista.' });
+            }
+          }
+        } catch (errorPdf) {
+          console.error('Cargo guardado; PDF de entrevista pendiente:', errorPdf);
+          toast({
+            title: 'Cargo guardado, entrevista pendiente de actualizar',
+            description: errorPdf?.message || 'No se pudo actualizar el PDF de entrevista. Intente nuevamente al guardar el cargo.',
+            variant: 'destructive',
+          });
+          return;
+        }
         toast({
           title: 'Asignación guardada correctamente',
           description: payload.IdCargo > 0 && payload.IdCliente > 0 && Number.isFinite(payload.Salario) && payload.Salario > 0

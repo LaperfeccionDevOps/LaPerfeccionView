@@ -1,11 +1,292 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { AlertCircle, Loader2 } from "lucide-react";
+import { getAspirante, getAspirantePorCiclos } from "@/services/detalle_aspirante";
+import { getAsignacionCargoCliente } from "@/services/asignacionCargoClienteServiceApi";
+import entrevistaCandidatoService from "@/services/entrevistaCandidatoService";
+import { GetObservacionesExperienciaLaboral } from "@/services/experiencia_laboral";
+import { DescargarDocumentoPdf } from "@/services/descargarDocumento";
+import { RegistrarDocumentosSeguridad, obtenerDocumentoSeguridadBase64PorVinculacion } from "@/services/documentosSeguridad";
 
 const API_BASE_URL =
   import.meta.env.VITE_API_URL ||
   import.meta.env.VITE_API_BASE_URL ||
   "http://127.0.0.1:8000/api";
+
+
+// Documento 67: regenerar a partir de la entrevista guardada y de los mismos
+// datos que usa Descargar entrevista. Nunca se guarda una nueva entrevista.
+// Los catálogos son los mismos de AspiranteDetailModal para conservar el texto.
+const EPS_ENTREVISTA_RQ = [
+  { key: 1, value: 'ASOCIACION INDIGENA DEL CAUCA' },
+  { key: 2, value: 'ASOCIACION MUTUAL LA ESPERANZA ASMET SALUD' },
+  { key: 3, value: 'ASOCIACION MUTUAL SER EMPRESA SOLIDARIA DE SALUS ESS' },
+  { key: 4, value: 'ASOCIACIÓN MUTUAL BARRIOS UNIDOS DE QUIBDÓ E.S.S' },
+  { key: 5, value: 'CAPITAL SALUD' },
+  { key: 6, value: 'CAPITAL SALUD S.A.S.' },
+  { key: 7, value: 'CAPRESOCA E.P.S' },
+  { key: 8, value: 'COMPARTA' },
+  { key: 9, value: 'COOSALUD MOVILIDAD' },
+  { key: 10, value: 'ECOOPSOS' },
+  { key: 11, value: 'E. P. S. ALIANSALUD' },
+  { key: 12, value: 'E. P. S. CAFESALUD' },
+  { key: 13, value: 'E. P. S. CAJANAL' },
+  { key: 14, value: 'E. P. S. CAPRECOM' },
+  { key: 15, value: 'E. P. S. COMFENALCO ANTIOQUIA' },
+  { key: 16, value: 'E. P. S. COMFENALCO VALLE' },
+  { key: 17, value: 'E. P. S. COMPENSAR' },
+  { key: 18, value: 'E. P. S. COOMEVA S. A.' },
+  { key: 19, value: 'E. P. S. CRUZ BLANCA S. A.' },
+  { key: 20, value: 'E. P. S. FAMISANAR L. T. D. A.' },
+  { key: 21, value: 'E. P. S. FOSYGA' },
+  { key: 22, value: 'E. P. S. GOLDEN GROUP S. A.' },
+  { key: 23, value: 'E. P. S. HUMANA VIVIR' },
+  { key: 24, value: 'E. P. S. INSTITUTO DE SEGUROS SOCIALES' },
+  { key: 25, value: 'E. P. S. NUEVA E. P. S. S. A.' },
+  { key: 26, value: 'E. P. S. RED SALUD' },
+  { key: 27, value: 'E. P. S. SALUD COLPATRIA' },
+  { key: 28, value: 'E. P. S. SALUD TOTAL' },
+  { key: 29, value: 'E. P. S. SALUD VIDA' },
+  { key: 30, value: 'E. P. S. SALUDCOOP' },
+  { key: 31, value: 'E. P. S. SANITAS S. A.' },
+  { key: 32, value: 'E. P. S. SERVICIO OCCIDENTAL DE SALUD S. O. S.' },
+  { key: 33, value: 'E. P. S. SOL SALUD' },
+  { key: 34, value: 'E. P. S. SURA' },
+  { key: 35, value: 'EMSSANAR EPS' },
+  { key: 36, value: 'EPS COMPARTA' },
+  { key: 37, value: 'EPS MEDIMAS' },
+  { key: 38, value: 'EPS MUTUAL SER' },
+  { key: 39, value: 'EPS-S CONVIDA' },
+  { key: 40, value: 'FUNDACIÓN SALUD MIA EPS' },
+  { key: 41, value: 'NUEVA EPS S.A. MOVILIDAD' },
+  { key: 42, value: 'SAVIA SALUD EPS' },
+];
+
+const NIVELES_ENTREVISTA_RQ = [
+  { key: 1, value: 'SIN DEFINIR' },
+  { key: 2, value: 'PRIMARIA' },
+  { key: 3, value: 'SECUNDARIA' },
+  { key: 4, value: 'BACHILLERATO' },
+  { key: 5, value: 'TÉCNICO' },
+  { key: 6, value: 'TECNOLÓGICO' },
+  { key: 7, value: 'UNIVERSITARIO' },
+  { key: 8, value: 'ESPECIALIZACIÓN' },
+  { key: 9, value: 'DOCTORADO' },
+];
+
+const textoEntrevistaRQ = (valor) => String(valor ?? '').trim();
+const mayusEntrevistaRQ = (valor) => textoEntrevistaRQ(valor).toUpperCase();
+
+const confirmarCicloEntrevistaRQ = async (persona, rq) => {
+  const respuesta = await getAspirantePorCiclos(persona);
+  const datos = respuesta?.data;
+  const actual = datos?.vinculacionActual;
+  const rqActiva = datos?.empresaRequisicionActiva;
+  if (!datos || Number(datos.persona?.IdRegistroPersonal) !== persona ||
+      ![18, 19, 20, 21, 22, 26].includes(Number(datos.persona?.IdEstadoProceso)) ||
+      Number(rqActiva?.IdRQOperaciones) !== Number(rq.IdRQOperaciones) ||
+      Number(rqActiva?.IdEmpresaContratante) !== Number(rq.IdEmpresaContratante)) {
+    throw new Error("No se pudo confirmar la RQ activa del candidato.");
+  }
+  const ciclo = Number(actual?.IdVinculacionLaboral);
+  if (!Number.isSafeInteger(ciclo) || ciclo <= 0 ||
+      Number(actual?.IdRegistroPersonal) !== persona ||
+      actual?.EstadoVinculacion !== 'EN_PROCESO' ||
+      Number(actual?.IdEmpresaContratante) !== Number(rq.IdEmpresaContratante)) {
+    throw new Error("No se pudo confirmar un ciclo vigente de Selección para la entrevista.");
+  }
+  return { datos, ciclo };
+};
+
+const obtenerCargoEntrevistaRQ = async (persona, rq) => {
+  const asignacion = await getAsignacionCargoCliente(persona);
+  const cargo = mayusEntrevistaRQ(asignacion?.CargoNombre);
+  if (Number(asignacion?.IdRegistroPersonal) !== persona ||
+      Number(asignacion?.IdCargo) !== Number(rq.IdCargo) || !cargo) {
+    throw new Error("El cargo de la requisición no coincide con la asignación guardada.");
+  }
+  return cargo;
+};
+
+const actualizarEntrevistaAdjuntaRQ = async (idPersona, rq, authToken) => {
+  const persona = Number(idPersona);
+  if (!Number.isSafeInteger(persona) || persona <= 0 ||
+      !Number.isSafeInteger(Number(rq?.IdRQOperaciones)) ||
+      Number(rq.IdRQOperaciones) <= 0 || ![1, 2].includes(Number(rq.IdEmpresaContratante)) ||
+      !Number.isSafeInteger(Number(rq.IdCargo)) || Number(rq.IdCargo) <= 0) {
+    throw new Error("No se pudo identificar la persona, la empresa o el cargo de la RQ.");
+  }
+
+  const { datos: ciclos, ciclo } = await confirmarCicloEntrevistaRQ(persona, rq);
+  const consultaEntrevista = await entrevistaCandidatoService.listarPorRegistro(persona, ciclo);
+  if (!Array.isArray(consultaEntrevista?.data)) {
+    throw new Error("No se pudo consultar la entrevista guardada.");
+  }
+  const entrevistas = consultaEntrevista.data;
+  // La vinculación a la RQ no obliga a que ya exista una entrevista.
+  if (entrevistas.length === 0) return false;
+  if (entrevistas.length !== 1 ||
+      Number(entrevistas[0].IdRegistroPersonal ?? entrevistas[0].IdRegistroPerso) !== persona ||
+      Number(entrevistas[0].IdVinculacionLaboral) !== ciclo) {
+    throw new Error("No se encontró una única entrevista del ciclo actual.");
+  }
+  const entrevista = entrevistas[0];
+  const idEntrevista = entrevista.IdEntrevista ?? entrevista.IdEntrevistaCandidato;
+  if (!idEntrevista) throw new Error("La entrevista no tiene identificador.");
+
+  const respuestaDocs = await obtenerDocumentoSeguridadBase64PorVinculacion(persona, ciclo);
+  if (!Array.isArray(respuestaDocs?.data)) throw new Error("No se pudieron consultar los documentos del ciclo.");
+  const docs = respuestaDocs.data.filter(d => Number(d.IdTipoDocumentacion) === 67);
+  if (docs.length !== 1 || !docs[0].IdDocumento) {
+    throw new Error("No se encontró un único PDF de entrevista ya adjunto en el ciclo actual.");
+  }
+  const original = docs[0];
+
+  const [detalle, respuestaDS, cargo] = await Promise.all([
+    getAspirante(persona),
+    fetch(`${API_BASE_URL}/datos-seleccion/${persona}`, {
+      headers: { Authorization: `Bearer ${authToken}` }
+    }),
+    obtenerCargoEntrevistaRQ(persona, rq),
+  ]);
+  const fila = detalle?.data?.[0];
+  if (!fila || Number(fila.IdRegistroPersonal) !== persona || !respuestaDS.ok) {
+    throw new Error("No se pudieron consultar los datos guardados del candidato.");
+  }
+  const ds = await respuestaDS.json();
+  if (Number(ds?.IdVinculacionLaboral) !== ciclo || !['5', '6'].includes(String(ds?.TipoCargo))) {
+    throw new Error("Los datos de Selección no corresponden al ciclo actual.");
+  }
+  const da = fila.datos_adicionales?.[0] || {};
+  const separar = ciclos.esReintegroActual || Number(ciclos.vinculacionActual?.NumeroCiclo) > 1 ||
+    (ciclos.vinculacionesHistoricas || []).length > 0;
+  const nucleo = separar ? ciclos.actual?.nucleoFamiliar : fila.nucleo_familiar;
+  const experiencias = separar ? ciclos.actual?.experienciaLaboral : fila.experiencia_laboral;
+  if (!Array.isArray(nucleo) || !Array.isArray(experiencias)) {
+    throw new Error("No se encontraron los contextos familiares y laborales del proceso.");
+  }
+  const observacionNucleo = textoEntrevistaRQ(nucleo[0]?.Observaciones ||
+    nucleo[0]?.observaciones?.Observaciones || nucleo[0]?.observaciones);
+  const contextoAcademico = textoEntrevistaRQ(entrevista.ContextoAcademicoSeleccion);
+  const contextoLaboral = textoEntrevistaRQ(entrevista.ContextoLaboralSeleccion);
+  if (!observacionNucleo || !contextoAcademico || !contextoLaboral) {
+    throw new Error("Faltan contextos guardados de la entrevista. Se conservó el PDF anterior.");
+  }
+
+  const partes = [];
+  for (let i = 0; i < experiencias.length; i += 1) {
+    const exp = experiencias[i];
+    const empresa = textoEntrevistaRQ(exp.Compania || exp.compania || exp.Compañia || exp.compañia);
+    const funciones = textoEntrevistaRQ(exp.Funciones || exp.funciones);
+    let observacion = "";
+    const idExp = exp.IdExperienciaLaboral || exp.id;
+    if (idExp && !contextoLaboral) {
+      const res = await GetObservacionesExperienciaLaboral(idExp);
+      if (!res.ok) throw new Error("No se pudieron consultar las observaciones de experiencia laboral.");
+      const val = await res.json();
+      observacion = textoEntrevistaRQ(val?.Observaciones || val?.observaciones);
+    }
+    if (empresa || funciones || observacion) partes.push([
+      empresa ? `${i + 1}. ${empresa}` : `${i + 1}. EXPERIENCIA LABORAL`,
+      `FUNCIONES: ${funciones || 'NO REGISTRA'}`,
+      ...(observacion ? [`OBSERVACIONES EXPERIENCIA LABORAL: ${observacion}`] : []),
+    ].join('<br>'));
+  }
+  if (contextoLaboral) partes.push(`CONCEPTO FINAL DE LAS REFERENCIAS:<br>${contextoLaboral}`);
+
+  const nacimiento = new Date(fila.FechaNacimiento);
+  const hoy = new Date();
+  let edad = hoy.getFullYear() - nacimiento.getFullYear();
+  const mes = hoy.getMonth() - nacimiento.getMonth();
+  if (mes < 0 || (mes === 0 && hoy.getDate() < nacimiento.getDate())) edad -= 1;
+  const nivel = fila.IdNivelEducativo || fila.IdNivelEducativoFormacion || fila.IdNivelEducativoSeleccion || '';
+  const nivelTexto = NIVELES_ENTREVISTA_RQ.find(n => String(n.key) === String(nivel))?.value ||
+    fila.nivel_educativo?.Descripcion || '';
+  const fecha = entrevista.FechaActualizacion || entrevista.fechaActualizacion ||
+    entrevista.FechaCreacion || entrevista.fechaCreacion;
+  if (!fecha) throw new Error("No se encontró la fecha original de la entrevista.");
+
+  const campos = {
+    NOMBRES: mayusEntrevistaRQ(`${fila.Nombres || ''} ${fila.Apellidos || ''}`),
+    DOCUMENTO: fila.NumeroIdentificacion || '',
+    BARRIO: mayusEntrevistaRQ(da.Barrio),
+    LOCALIDAD: da.localidad?.Nombre || '',
+    CARGO: cargo,
+    NUCLEO_FAMILIAR: mayusEntrevistaRQ(observacionNucleo),
+    HIJOS: String(fila.TieneHijos === false ? 0 : (fila.CuantosHijos ?? '')),
+    EDAD: Number.isFinite(edad) ? edad : '',
+    ESTADO_CIVIL: fila.tipo_estado_civil?.Descripcion || '',
+    ESTUDIA: fila.EstudiaActualmente || '',
+    CELULAR: fila.Celular || '',
+    EVALUADOR: mayusEntrevistaRQ(entrevista.EntrevistadorPor),
+    ASPECTOS_ACADEMICOS: [mayusEntrevistaRQ(nivelTexto), contextoAcademico].filter(Boolean).join('<br>'),
+    EXPERIENCIA: mayusEntrevistaRQ(partes.join('<br><br>')),
+    HA_TRABAJADO_EN_ALP: ds.HaTrabajadoAntesEnLaEmpresa === true ? 'SI' :
+      ds.HaTrabajadoAntesEnLaEmpresa === false ? 'NO' : (ds.HaTrabajadoAntesEnLaEmpresa || ''),
+    VALIDACION_AM: mayusEntrevistaRQ(ds.AntecedentesMedicos),
+    EPS: EPS_ENTREVISTA_RQ.find(e => String(e.key) === String(fila.IdTipoEps))?.value || '',
+    FORTALEZAS: mayusEntrevistaRQ(entrevista.Fortalezas),
+    AREAS_DE_MEJORA: mayusEntrevistaRQ(entrevista.AreasDeMejora),
+    PRUEBA_FISICA: mayusEntrevistaRQ(entrevista.ConceptoFinalPruebaFisica),
+    CONCEPTO_FINAL: mayusEntrevistaRQ(entrevista.ConceptoFinalSeleccion || entrevista.ConceptoFinalS),
+    OBSERVACIONES: mayusEntrevistaRQ(entrevista.ObservacionesFinales),
+    FECHA_ULTIMO_GUARDADO: String(fecha),
+  };
+
+  const respuestaPdf = await DescargarDocumentoPdf(campos, 'entrevista', ciclo, {
+    IdRegistroPersonal: persona,
+    IdEmpresaContratante: Number(rq.IdEmpresaContratante),
+  });
+  if (typeof respuestaPdf?.ok === 'boolean' && !respuestaPdf.ok) {
+    throw new Error("No se pudo generar el PDF actualizado de la entrevista.");
+  }
+  const pdfData = typeof respuestaPdf?.json === 'function' ? await respuestaPdf.json() : (respuestaPdf?.data || respuestaPdf);
+  const pdf = String(pdfData?.pdf_base64 || '').replace(/^data:[^,]*;base64,/i, '').replace(/\s/g, '');
+  if (!pdf.startsWith('JVBERi0')) throw new Error("El generador no devolvió un PDF válido.");
+
+  // Volver a comprobar RQ/ciclo/cargo/entrevista/documento antes de reemplazar.
+  const verificacion = await confirmarCicloEntrevistaRQ(persona, rq);
+  if (verificacion.ciclo !== ciclo || await obtenerCargoEntrevistaRQ(persona, rq) !== cargo) {
+    throw new Error("La asignación cambió mientras se generaba el PDF.");
+  }
+  const entrevistasFinal = (await entrevistaCandidatoService.listarPorRegistro(persona, ciclo))?.data;
+  const ultima = entrevistasFinal?.[0];
+  const fechaFinal = ultima?.FechaActualizacion || ultima?.fechaActualizacion || ultima?.FechaCreacion || ultima?.fechaCreacion;
+  const docsFinal = (await obtenerDocumentoSeguridadBase64PorVinculacion(persona, ciclo))?.data;
+  const docFinal = Array.isArray(docsFinal) ? docsFinal.filter(d => Number(d.IdTipoDocumentacion) === 67) : [];
+  const contenidoOriginal = original.DocumentoBase64 ?? original.DocumentoCargado;
+  const contenidoFinal = docFinal[0]?.DocumentoBase64 ?? docFinal[0]?.DocumentoCargado;
+  if (contenidoOriginal != null && contenidoFinal != null && contenidoOriginal !== contenidoFinal) {
+    throw new Error("El PDF almacenado cambió durante la actualización.");
+  }
+  if (!Array.isArray(entrevistasFinal) || entrevistasFinal.length !== 1 ||
+      String(ultima?.IdEntrevista ?? ultima?.IdEntrevistaCandidato) !== String(idEntrevista) ||
+      String(fechaFinal) !== String(fecha) ||
+      docFinal.length !== 1 || String(docFinal[0].IdDocumento) !== String(original.IdDocumento)) {
+    throw new Error("El documento o la entrevista cambió durante la actualización.");
+  }
+
+  const upload = await RegistrarDocumentosSeguridad({
+    idRegistroPersonal: persona,
+    idVinculacionLaboral: ciclo,
+    documentos_seguridad: [{
+      IdTipoDocumentacion: 67,
+      Nombre: original.Nombre || `Entrevista_Seleccion_${persona}.pdf`,
+      Formato: 'application/pdf',
+      DocumentoCargado: `data:application/pdf;base64,${pdf}`,
+    }],
+  });
+  if (!upload?.ok) {
+    const cuerpo = await upload?.json().catch(() => ({}));
+    throw new Error(typeof cuerpo?.detail === 'string' ? cuerpo.detail : "No se pudo actualizar el documento 67.");
+  }
+  const resultado = await upload.json();
+  if (!resultado?.ok || Number(resultado.IdRegistroPersonal) !== persona ||
+      Number(resultado.IdVinculacionLaboral) !== ciclo) {
+    throw new Error("No se pudo confirmar el guardado del documento 67.");
+  }
+  return true;
+};
 
 const ESTADOS = [
   { id: "ABIERTO", label: "Abiertos" },
@@ -293,7 +574,7 @@ const SeleccionRQView = () => {
     );
   };
 
-  const ejecutarAccion = async (idRq, accion, mensajeExito, alFallar) => {
+  const ejecutarAccion = async (idRq, accion, mensajeExito, alFallar, alConfirmar) => {
     if (rqs.some((rq) => String(rq.IdRQOperaciones) === String(idRq) && esCancelada(rq))) {
       setError("La RQ está cancelada y solo permite consulta.");
       return false;
@@ -316,6 +597,7 @@ const SeleccionRQView = () => {
       }
 
       actualizarRqLocal(data.data);
+      if (typeof alConfirmar === "function") await alConfirmar(data.data);
       setMensaje(mensajeExito || data.message || "Operación realizada correctamente.");
       return true;
     } catch (err) {
@@ -374,6 +656,8 @@ const SeleccionRQView = () => {
     formData.append("id_registro_personal", String(idRegistroPersonal));
     formData.append("salario", salario.toFixed(2));
 
+    let estadoEntrevista = null;
+    let errorEntrevista = "";
     const ok = await ejecutarAccion(
       idRq,
       () =>
@@ -382,7 +666,18 @@ const SeleccionRQView = () => {
           headers: { Authorization: `Bearer ${token()}` },
           body: formData,
         }),
-      "Candidato vinculado a la RQ correctamente."
+      "Candidato vinculado a la RQ correctamente.",
+      undefined,
+      async (rqActualizada) => {
+        // La asociación ya fue confirmada por el servidor. Un fallo del PDF
+        // no revierte la RQ ni obliga a volver a vincular al aspirante.
+        try {
+          estadoEntrevista = await actualizarEntrevistaAdjuntaRQ(idRegistroPersonal, rqActualizada, token());
+        } catch (err) {
+          console.error("RQ vinculada; actualización de entrevista pendiente:", err);
+          errorEntrevista = err?.message || "No fue posible confirmar el PDF actualizado.";
+        }
+      }
     );
 
     if (ok) {
@@ -393,6 +688,8 @@ const SeleccionRQView = () => {
         nombre: obtenerNombreCompletoAspirante(candidato),
         documento: obtenerDocumentoAspirante(candidato),
         salario,
+        estadoEntrevista,
+        errorEntrevista,
       });
       setBusquedaCandidatoPorRq((actual) => ({ ...actual, [idRq]: "" }));
       setCandidatoSeleccionadoPorRq((actual) => {
@@ -1775,6 +2072,16 @@ const SeleccionRQView = () => {
                   </div>
                 </div>
               </div>
+
+              {modalCandidatoVinculado.estadoEntrevista === true && (
+                <p className="mt-3 text-sm text-emerald-700">Entrevista adjunta actualizada con el cargo de la RQ.</p>
+              )}
+              {modalCandidatoVinculado.errorEntrevista && (
+                <div role="alert" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                  La vinculación fue exitosa, pero la actualización automática de la entrevista no quedó confirmada.
+                  {" "}{modalCandidatoVinculado.errorEntrevista}
+                </div>
+              )}
 
               <Button
                 type="button"

@@ -449,12 +449,27 @@ const EntrevistaModal = ({ isOpen, onClose, onSave, aspirante, idEmpresaContrata
     // El backend determina el logo según el ciclo o la RQ; sin empresa, no hay logo.
     const empresaConfirmada = [1, 2].includes(empresaEntrevista) ? empresaEntrevista : null;
 
+    // Consultar después de guardar la entrevista para no depender de un nombre
+    // cargado al abrir el modal o de una petición asíncrona todavía pendiente.
+    let cargoPdf = '';
+    try {
+      const asignacion = await getAsignacionCargoCliente(idRegistro);
+      cargoPdf = String(asignacion?.CargoNombre || '').trim();
+      if (Number(asignacion?.IdCargo) > 0 && !cargoPdf) {
+        throw new Error('El cargo guardado no tiene nombre en el catálogo.');
+      }
+      setCargoAplicaNombre(cargoPdf);
+    } catch (error) {
+      if (!/no existe asignaci[oó]n.*cargo.*cliente.*salario/i.test(String(error?.message || ''))) throw error;
+      setCargoAplicaNombre('');
+    }
+
     const campos = {
       NOMBRES: (formData?.nombre || '').toUpperCase(),
       DOCUMENTO: formData?.identificacion || '',
       BARRIO: (formData?.barrio || '').toUpperCase(),
       LOCALIDAD: mapLocalidadToLabel(formData?.localidad || ''),
-      CARGO: (cargoAplicaNombre || formData?.cargo || '').toUpperCase(),
+      CARGO: cargoPdf.toUpperCase(),
       HIJOS: String(formData?.hijos ?? ''),
       EDAD: formData?.edad || '',
       ESTADO_CIVIL: (formData?.estadoCivil || '').toUpperCase(),
