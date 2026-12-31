@@ -240,6 +240,7 @@ const clientesALP = [
    { id: 234, name: "Conjunto Residencial Avatar PH    S CR 68b 23 B 35 Productos implementos de aseo" },
    { id: 109, name: "Conjunto Residencial Austro P H S Cr 68 D 19 A 37 Aseo" },
    { id: 110, name: "Conjunto Residencial Austro P H S Cr 68 D 19 A 37 Mantenimiento General" },
+   { id: 392, name: "Conjunto Residencial Bavaro Parque Central Bavaria PH S AC 32 13 83 Aseo" },
    { id: 111, name: "Conjunto Residencial Torres de la 100 Propiedad Horizontal S Cr 65 100 15 Aseo" },
    { id: 112, name: "Conjunto Residencial Torres de la 100 Propiedad Horizontal S Cr 65 100 15 Obra Civil Menor" },
    { id: 113, name: "Consorcio Express SAS S 20 de Julio Cl 32 Sur 3c 08 Aseo" },
